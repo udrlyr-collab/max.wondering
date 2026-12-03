@@ -14,13 +14,20 @@ from moviemax.config import Settings
 from moviemax.console_config import ConsoleSettings
 from moviemax.console_store import ConsoleStore, StaleVersionError
 from moviemax.locking import BlockingFileLock
-from moviemax.megabox import MegaboxClient, is_megabox
+from moviemax.megabox import (
+    MegaboxClient,
+    booking_url,
+    is_megabox,
+    preferred_free_seats,
+)
 from moviemax.models import Screening
 from moviemax.polling import jittered_delay_seconds
 from moviemax.telegram import TelegramClient, TelegramError, render_event_messages
 from moviemax.web_push import WebPushClient, WebPushError, render_web_push_payload
 
 logger = logging.getLogger(__name__)
+
+SEAT_FULL_CHECK_EVERY = 5
 
 
 def _now() -> datetime:
@@ -144,6 +151,53 @@ class ConsoleWorker:
             for target in targets
         }
 
+    def check_seat_preferences(self, target_id: int) -> int:
+        """Look at the seat map of screenings whose chosen seats may have opened.
+
+        The map is only fetched when the open-seat count moved, plus every
+        ``SEAT_FULL_CHECK_EVERY`` polls to catch a cancel and a sale that cancel
+        out within one interval.
+        """
+        alerts = 0
+        client: MegaboxClient | None = None
+        for job in self.store.seat_preference_jobs(target_id):
+            screening = job["screening"]
+            free_seats = int(screening.get("free_seats") or 0)
+            due = (
+                job["last_checked_free_seats"] is None
+                or int(job["last_checked_free_seats"]) != free_seats
+                or job["checks_since_full"] + 1 >= SEAT_FULL_CHECK_EVERY
+            )
+            if not due:
+                self.store.mark_seat_check_skipped(job["screening_id"])
+                continue
+            client = client or MegaboxClient(self.base_settings)
+            try:
+                seat_map = client.get_seat_map(str(screening["sequence"]))
+            except Exception as exc:  # noqa: BLE001 - one map must not stop polling
+                logger.warning(
+                    "Seat map check failed for screening %d: %s",
+                    job["screening_id"],
+                    _safe_error(exc),
+                )
+                continue
+            matched = preferred_free_seats(
+                seat_map["seats"],
+                [seat["id"] for seat in job["seats"]],
+                job["min_consecutive"],
+            )
+            if self.store.record_seat_check(
+                job["screening_id"],
+                matched,
+                free_seats=free_seats,
+                booking_url=booking_url(
+                    str(screening["sequence"]),
+                    job["ticket_count"],
+                ),
+            ):
+                alerts += 1
+        return alerts
+
     def process_target(
         self,
         target: dict[str, Any],
@@ -164,6 +218,10 @@ class ConsoleWorker:
             )
             summary = self.store.apply_snapshot(target_id, version, screenings)
             self.store.mark_target_success(target_id, expected_version=version)
+            if is_megabox(target["company_code"]):
+                summary["preferred_seat_alerts"] = self.check_seat_preferences(
+                    target_id
+                )
             logger.info(
                 "Target poll complete: id=%d site=%s movie=%s screenings=%d "
                 "new=%d opened=%d seat_increases=%d seat_decreases=%d",

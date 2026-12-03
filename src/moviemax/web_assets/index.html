@@ -10,9 +10,9 @@
     <title>max.wondering — CGV·메가박스 상영 감지 콘솔</title>
     <meta name="description" content="CGV·메가박스 상영 회차와 잔여석을 추적하는 개인 관리 콘솔">
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-    <link rel="stylesheet" href="/assets/styles.css?v=20261203-2">
-    <link rel="stylesheet" href="/assets/refined.css?v=20261203-2">
-    <script src="/assets/app.js?v=20261203-2" defer></script>
+    <link rel="stylesheet" href="/assets/styles.css?v=20261203-3">
+    <link rel="stylesheet" href="/assets/refined.css?v=20261203-3">
+    <script src="/assets/app.js?v=20261203-3" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#mainContent">본문으로 바로가기</a>
@@ -476,6 +476,50 @@
         <div class="modal-actions">
           <button class="button button-secondary dialog-close" type="button">취소</button>
           <button class="button button-danger" id="confirmDeleteTarget" type="submit">대상과 기록 삭제</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="modal seat-modal" id="seatDialog" aria-labelledby="seatDialogTitle" aria-describedby="seatDialogDescription">
+      <form class="modal-card" id="seatForm">
+        <div class="modal-heading">
+          <div>
+            <h2 id="seatDialogTitle">좌석 지정</h2>
+            <p id="seatDialogDescription">원하는 좌석을 누르거나 끌어서 고르세요. 고른 좌석이 비었을 때만 알립니다.</p>
+          </div>
+          <button class="icon-button dialog-close" type="button" aria-label="닫기">×</button>
+        </div>
+        <div class="seat-legend" aria-hidden="true">
+          <span><i class="seat-swatch is-free"></i>빈 좌석</span>
+          <span><i class="seat-swatch is-sold"></i>판매됨</span>
+          <span><i class="seat-swatch is-selected"></i>지정</span>
+          <span><i class="seat-swatch is-special"></i>장애인석 등</span>
+        </div>
+        <div class="seat-map-scroll">
+          <div class="seat-screen" aria-hidden="true">SCREEN</div>
+          <div class="seat-map" id="seatMap" role="group" aria-label="좌석 배치">
+            <p class="seat-map-status">좌석 배치를 불러오는 중…</p>
+          </div>
+        </div>
+        <div class="form-grid seat-options">
+          <label>
+            <span>알림 조건</span>
+            <select id="seatMinConsecutive"><option value="1">지정 좌석 중 하나라도 비면</option><option value="2">지정 좌석 중 연속 2석이 비면</option><option value="3">지정 좌석 중 연속 3석이 비면</option><option value="4">지정 좌석 중 연속 4석이 비면</option><option value="5">지정 좌석 중 연속 5석이 비면</option><option value="6">지정 좌석 중 연속 6석이 비면</option></select>
+          </label>
+          <label>
+            <span>예매 인원 (좌석 화면에 미리 선택)</span>
+            <select id="seatTicketCount"><option value="1">성인 1명</option><option value="2">성인 2명</option><option value="3">성인 3명</option><option value="4">성인 4명</option><option value="5">성인 5명</option><option value="6">성인 6명</option><option value="7">성인 7명</option><option value="8">성인 8명</option></select>
+          </label>
+        </div>
+        <div class="selection-preview" id="seatSelectionSummary" role="status" aria-live="polite" aria-atomic="true">
+          <p>지정한 좌석이 없습니다.</p>
+        </div>
+        <div class="modal-actions modal-actions-split">
+          <button class="button button-secondary" id="clearSeatPreference" type="button">지정 해제</button>
+          <div>
+            <button class="button button-secondary dialog-close" type="button">취소</button>
+            <button class="button button-primary" id="saveSeatPreference" type="submit" disabled>저장</button>
+          </div>
         </div>
       </form>
     </dialog>

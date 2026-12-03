@@ -121,6 +121,37 @@ def _screening_event_messages(event: OutboxEvent, title: str) -> list[str]:
     return _assemble_messages(header, entries, [])
 
 
+def _preferred_seat_messages(
+    chain: str,
+    item: Screening,
+    preferred: dict[str, Any],
+) -> list[str]:
+    labels = ", ".join(str(label) for label in preferred.get("labels") or [])
+    new_labels = ", ".join(str(label) for label in preferred.get("new_labels") or [])
+    run = int(preferred.get("min_consecutive") or 1)
+    tickets = int(preferred.get("ticket_count") or 0)
+    lines = [
+        f"🎯 <b>{chain} 원하는 좌석 발생</b>",
+        f"<b>{_safe(item.movie_name)}</b> · {_chain(item)} {_safe(item.site_name)}",
+        (
+            f"<b>{_safe(_date(item.screening_date))}</b> "
+            f"{_safe(_time(item.start_time))}–{_safe(_time(item.end_time))} · "
+            f"{_safe(item.screen_name)}"
+        ),
+        "",
+        f"빈 좌석: <b>{_safe(labels)}</b>"
+        + (f" (연속 {run}석 조건)" if run > 1 else ""),
+    ]
+    if new_labels and new_labels != labels:
+        lines.append(f"새로 빈 좌석: {_safe(new_labels)}")
+    lines.append(
+        f'<a href="{_safe(item.booking_url)}">좌석 화면 열기'
+        + (f" (성인 {tickets}명)" if tickets else "")
+        + "</a>"
+    )
+    return ["\n".join(lines)]
+
+
 def render_event_messages(event: OutboxEvent) -> list[str]:
     chain = _event_chain(event)
     if event.kind == "new_screenings":
@@ -143,6 +174,9 @@ def render_event_messages(event: OutboxEvent) -> list[str]:
         ]
         parsed.sort(key=lambda item: (item[0].screening_date, item[0].start_time))
         first = parsed[0][0]
+        preferred = event.payload.get("preferred_seats")
+        if isinstance(preferred, dict):
+            return _preferred_seat_messages(chain, first, preferred)
         increasing = event.kind == "seat_increases"
         header = [
             (

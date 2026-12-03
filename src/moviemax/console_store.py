@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -315,6 +315,22 @@ class ConsoleStore:
                     dead_lettered_at TEXT,
                     last_error TEXT,
                     UNIQUE(event_id, subscription_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS seat_preferences (
+                    screening_id INTEGER PRIMARY KEY
+                        REFERENCES console_screenings(id) ON DELETE CASCADE,
+                    seats_json TEXT NOT NULL,
+                    min_consecutive INTEGER NOT NULL DEFAULT 1
+                        CHECK(min_consecutive BETWEEN 1 AND 8),
+                    ticket_count INTEGER NOT NULL DEFAULT 1
+                        CHECK(ticket_count BETWEEN 1 AND 8),
+                    matched_json TEXT NOT NULL DEFAULT '[]',
+                    last_checked_at TEXT,
+                    last_checked_free_seats INTEGER,
+                    checks_since_full INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS console_metadata (
@@ -1395,8 +1411,9 @@ class ConsoleStore:
         kind: str,
         payload: Mapping[str, Any],
         created_at: str,
+        event_key: str | None = None,
     ) -> bool:
-        event_key = f"{target_id}:{screening_id}:{revision}:{kind}"
+        event_key = event_key or f"{target_id}:{screening_id}:{revision}:{kind}"
         target = connection.execute(
             """
             SELECT telegram_enabled, telegram_chat_id,
@@ -1640,6 +1657,11 @@ class ConsoleStore:
                     booking_events += 1
                 seat_delta = screening.free_seats - old_screening.free_seats
                 seat_threshold = self._watch_threshold(connection, screening_id)
+                # Screenings with chosen seats alert only through the seat check.
+                if seat_threshold is not None and self._has_seat_preference(
+                    connection, screening_id
+                ):
+                    seat_threshold = None
                 if (
                     seat_delta > 0
                     and old_screening.is_sale_open
@@ -1706,6 +1728,246 @@ class ConsoleStore:
             "auto_tracked_count": auto_tracked,
         }
 
+    @staticmethod
+    def _has_seat_preference(
+        connection: sqlite3.Connection,
+        screening_id: int,
+    ) -> bool:
+        return (
+            connection.execute(
+                "SELECT 1 FROM seat_preferences WHERE screening_id = ?",
+                (screening_id,),
+            ).fetchone()
+            is not None
+        )
+
+    @staticmethod
+    def _seat_preference_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "screening_id": int(row["screening_id"]),
+            "seats": json.loads(str(row["seats_json"])),
+            "min_consecutive": int(row["min_consecutive"]),
+            "ticket_count": int(row["ticket_count"]),
+            "matched": json.loads(str(row["matched_json"])),
+            "last_checked_at": row["last_checked_at"],
+            "last_checked_free_seats": row["last_checked_free_seats"],
+            "checks_since_full": int(row["checks_since_full"]),
+        }
+
+    def get_screening(self, screening_id: int) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT s.id, s.target_id, s.payload_json, s.revision, s.active,
+                       t.company_code
+                FROM console_screenings AS s
+                JOIN watch_targets AS t ON t.id = s.target_id
+                WHERE s.id = ?
+                """,
+                (screening_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": int(row["id"]),
+            "target_id": int(row["target_id"]),
+            "revision": int(row["revision"]),
+            "active": bool(row["active"]),
+            "company_code": str(row["company_code"]),
+            "screening": json.loads(str(row["payload_json"])),
+        }
+
+    def get_seat_preference(self, screening_id: int) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM seat_preferences WHERE screening_id = ?",
+                (screening_id,),
+            ).fetchone()
+        return self._seat_preference_from_row(row) if row is not None else None
+
+    def set_seat_preference(
+        self,
+        screening_id: int,
+        seats: Sequence[Mapping[str, Any]],
+        *,
+        min_consecutive: int = 1,
+        ticket_count: int = 1,
+        matched: Sequence[Mapping[str, Any]] = (),
+        free_seats: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Store chosen seats (an empty list removes them) and watch the screening.
+
+        ``matched`` is the set already open when saving, so only seats that open
+        afterwards raise an alert.
+        """
+        if not 1 <= int(min_consecutive) <= 8 or not 1 <= int(ticket_count) <= 8:
+            raise ValueError("min_consecutive and ticket_count must be 1-8")
+        stored = [
+            {
+                "id": str(seat["id"]),
+                "label": str(seat["label"]),
+                "x": int(seat["x"]),
+                "y": int(seat["y"]),
+                "width": int(seat.get("width") or 1),
+            }
+            for seat in seats
+        ]
+        if len(stored) > 60:
+            raise ValueError("at most 60 seats can be chosen")
+        now = _now()
+        with self._connection(immediate=True) as connection:
+            if connection.execute(
+                "SELECT 1 FROM console_screenings WHERE id = ?", (screening_id,)
+            ).fetchone() is None:
+                raise KeyError(f"screening {screening_id} does not exist")
+            if not stored:
+                connection.execute(
+                    "DELETE FROM seat_preferences WHERE screening_id = ?",
+                    (screening_id,),
+                )
+                return None
+            connection.execute(
+                """
+                INSERT INTO seat_preferences(
+                    screening_id, seats_json, min_consecutive, ticket_count,
+                    matched_json, last_checked_at, last_checked_free_seats,
+                    checks_since_full, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                ON CONFLICT(screening_id) DO UPDATE SET
+                    seats_json = excluded.seats_json,
+                    min_consecutive = excluded.min_consecutive,
+                    ticket_count = excluded.ticket_count,
+                    matched_json = excluded.matched_json,
+                    last_checked_at = excluded.last_checked_at,
+                    last_checked_free_seats = excluded.last_checked_free_seats,
+                    checks_since_full = 0,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    screening_id,
+                    _canonical_json(stored),
+                    int(min_consecutive),
+                    int(ticket_count),
+                    _canonical_json(sorted(str(seat["id"]) for seat in matched)),
+                    now,
+                    free_seats,
+                    now,
+                    now,
+                ),
+            )
+            self._set_watch(connection, screening_id, True, now)
+            row = connection.execute(
+                "SELECT * FROM seat_preferences WHERE screening_id = ?",
+                (screening_id,),
+            ).fetchone()
+        return self._seat_preference_from_row(row)
+
+    def seat_preference_jobs(self, target_id: int) -> list[dict[str, Any]]:
+        """Active, watched screenings of a target that have chosen seats."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT p.*, s.payload_json
+                FROM seat_preferences AS p
+                JOIN console_screenings AS s ON s.id = p.screening_id
+                JOIN screening_watches AS w ON w.screening_id = s.id
+                WHERE s.target_id = ? AND s.active = 1 AND w.enabled = 1
+                ORDER BY s.id
+                """,
+                (target_id,),
+            ).fetchall()
+        return [
+            {
+                **self._seat_preference_from_row(row),
+                "screening": json.loads(str(row["payload_json"])),
+            }
+            for row in rows
+        ]
+
+    def mark_seat_check_skipped(self, screening_id: int) -> None:
+        with self._connection(immediate=True) as connection:
+            connection.execute(
+                """
+                UPDATE seat_preferences
+                SET checks_since_full = checks_since_full + 1
+                WHERE screening_id = ?
+                """,
+                (screening_id,),
+            )
+
+    def record_seat_check(
+        self,
+        screening_id: int,
+        matched: Sequence[Mapping[str, Any]],
+        *,
+        free_seats: int,
+        booking_url: str,
+    ) -> bool:
+        """Remember which chosen seats are open; alert when new ones open."""
+        observed_at = _now()
+        matched_ids = sorted(str(seat["id"]) for seat in matched)
+        with self._connection(immediate=True) as connection:
+            row = connection.execute(
+                """
+                SELECT p.*, s.target_id, s.revision, s.payload_json
+                FROM seat_preferences AS p
+                JOIN console_screenings AS s ON s.id = p.screening_id
+                WHERE p.screening_id = ?
+                """,
+                (screening_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            previous_ids = set(json.loads(str(row["matched_json"])))
+            connection.execute(
+                """
+                UPDATE seat_preferences
+                SET matched_json = ?, last_checked_at = ?,
+                    last_checked_free_seats = ?, checks_since_full = 0
+                WHERE screening_id = ?
+                """,
+                (_canonical_json(matched_ids), observed_at, free_seats, screening_id),
+            )
+            new_seats = [seat for seat in matched if str(seat["id"]) not in previous_ids]
+            screening = json.loads(str(row["payload_json"]))
+            if not new_seats or str(screening.get("control_yn")) == "Y":
+                return False
+            alerted = {**screening, "booking_url": booking_url}
+            previous_free = row["last_checked_free_seats"]
+            return self._enqueue(
+                connection,
+                target_id=int(row["target_id"]),
+                screening_id=screening_id,
+                revision=int(row["revision"]),
+                kind="seat_increases",
+                payload={
+                    "seat_change_threshold": 1,
+                    "seat_delta": len(new_seats),
+                    "preferred_seats": {
+                        "labels": [str(seat["label"]) for seat in matched],
+                        "new_labels": [str(seat["label"]) for seat in new_seats],
+                        "min_consecutive": int(row["min_consecutive"]),
+                        "ticket_count": int(row["ticket_count"]),
+                    },
+                    "changes": [
+                        {
+                            "screening": alerted,
+                            "previous_screening": screening,
+                            "previous_free_seats": (
+                                int(previous_free)
+                                if previous_free is not None
+                                else int(screening.get("free_seats") or 0)
+                            ),
+                        }
+                    ],
+                },
+                created_at=observed_at,
+                event_key=(
+                    f"{row['target_id']}:{screening_id}:seats:"
+                    f"{','.join(matched_ids)}:{observed_at}"
+                ),
+            )
+
     def list_screenings(
         self,
         target_id: int,
@@ -1717,9 +1979,15 @@ class ConsoleStore:
                 """
                 SELECT s.*, COALESCE(w.enabled, 0) AS watched,
                        COALESCE(w.seat_change_threshold, 1)
-                           AS seat_change_threshold
+                           AS seat_change_threshold,
+                       p.seats_json AS preference_seats_json,
+                       p.min_consecutive AS preference_min_consecutive,
+                       p.ticket_count AS preference_ticket_count,
+                       p.matched_json AS preference_matched_json,
+                       p.last_checked_at AS preference_checked_at
                 FROM console_screenings AS s
                 LEFT JOIN screening_watches AS w ON w.screening_id = s.id
+                LEFT JOIN seat_preferences AS p ON p.screening_id = s.id
                 WHERE s.target_id = ? AND s.active = 1
                 ORDER BY s.id
                 """,
@@ -1739,6 +2007,19 @@ class ConsoleStore:
                     "watched": bool(row["watched"]),
                     "seat_change_threshold": int(row["seat_change_threshold"]),
                     "payload": payload,
+                    "seat_preference": (
+                        {
+                            "seats": json.loads(str(row["preference_seats_json"])),
+                            "min_consecutive": int(row["preference_min_consecutive"]),
+                            "ticket_count": int(row["preference_ticket_count"]),
+                            "matched": json.loads(
+                                str(row["preference_matched_json"])
+                            ),
+                            "last_checked_at": row["preference_checked_at"],
+                        }
+                        if row["preference_seats_json"] is not None
+                        else None
+                    ),
                 }
                 item.update(payload)
                 if include_history:

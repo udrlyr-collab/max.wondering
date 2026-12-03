@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from moviemax.config import Settings
+from moviemax.console_web import create_app
+from moviemax.megabox import MegaboxClient, booking_url, preferred_free_seats
+from moviemax.telegram import render_event_messages
+from moviemax.web_push import render_web_push_payload
+from tests.test_console_web import console_context, mutation_headers  # noqa: F401
+from tests.test_console_worker import worker_context  # noqa: F401
+from tests.test_megabox import FakeMegaboxSession, FakeResponse, megabox_client
+
+
+def seat(seat_id: str, x: int, y: int, *, free: bool) -> dict[str, Any]:
+    return {"id": seat_id, "label": seat_id, "x": x, "y": y, "width": 1, "free": free}
+
+
+SEATS = [
+    seat("F1", 1, 6, free=True),
+    seat("F2", 2, 6, free=True),
+    seat("F3", 3, 6, free=False),
+    seat("F4", 4, 6, free=True),
+    seat("G1", 1, 7, free=True),
+]
+
+
+def labels(seats: list[dict[str, Any]]) -> list[str]:
+    return [str(item["label"]) for item in seats]
+
+
+def test_preferred_free_seats_honours_consecutive_runs() -> None:
+    chosen = ["F1", "F2", "F3", "F4", "G1"]
+    assert labels(preferred_free_seats(SEATS, chosen)) == ["F1", "F2", "F4", "G1"]
+    assert labels(preferred_free_seats(SEATS, chosen, 2)) == ["F1", "F2"]
+    assert preferred_free_seats(SEATS, chosen, 3) == []
+    assert preferred_free_seats(SEATS, ["F3", "missing"]) == []
+
+
+def test_seat_map_parses_status_and_special_seats() -> None:
+    class SeatSession:
+        def post(
+            self, url: str, *, json: dict[str, Any], **_kwargs: Any
+        ) -> FakeResponse:
+            assert url.endswith("selectSeatPreviewInfo.do")
+            assert json["playSchdlNo"] == "2612161581041"
+            base = {"rowNm": "A", "vertCoorVal": 1, "horzSizeRt": 1}
+            rows = [
+                ("1", 3, "GERN_SELL", "GERN_CLS"),
+                ("2", 4, "SCT04", "GERN_CLS"),
+                ("3", 16, "SCT01", "DISABLED_CLS"),
+            ]
+            return FakeResponse(
+                {
+                    "statCd": 0,
+                    "seatPreviewInfo": {
+                        "seatListSD01": [
+                            {
+                                **base,
+                                "seatUniqNo": uniq,
+                                "seatNo": number,
+                                "horzCoorVal": number,
+                                "seatStatCd": status,
+                                "seatClassCd": seat_class,
+                            }
+                            for uniq, number, status, seat_class in rows
+                        ]
+                    },
+                }
+            )
+
+    seats = MegaboxClient(Settings(), SeatSession()).get_seat_map("2612161581041")
+    assert [(s["label"], s["free"], s["special"]) for s in seats["seats"]] == [
+        ("A3", True, False),
+        ("A4", False, False),
+        ("A16", True, True),
+    ]
+    assert booking_url("2612161581041", 2) == (
+        "https://m.megabox.co.kr/booking/seat?playSchdlNo=2612161581041"
+        "&preTikcetKind=TKA+%3A+2%2C"
+    )
+
+
+def test_chosen_seats_alert_only_when_they_open(
+    worker_context,  # noqa: F811
+    monkeypatch,
+) -> None:
+    _settings, _base_settings, store, worker = worker_context
+    session = FakeMegaboxSession()
+    seat_state = {"F7": False, "F8": False}
+    seat_calls: list[str] = []
+
+    def current_seats() -> list[dict[str, Any]]:
+        return [
+            seat("F7", 7, 6, free=seat_state["F7"]),
+            seat("F8", 8, 6, free=seat_state["F8"]),
+        ]
+
+    def get_seat_map(_self: MegaboxClient, play_schedule_no: str) -> dict[str, Any]:
+        seat_calls.append(play_schedule_no)
+        return {"seats": current_seats()}
+
+    monkeypatch.setattr(MegaboxClient, "get_seat_map", get_seat_map)
+    monkeypatch.setattr(
+        "moviemax.console_worker.MegaboxClient",
+        lambda settings: MegaboxClient(settings, session),
+    )
+    target = store.create_target(
+        company_code="MEGABOX",
+        site_no="1581",
+        site_name="목동",
+        movie_no="26078700",
+        movie_name="어벤져스: 둠스데이",
+        format_keyword="전체 포맷",
+    )
+    worker.process_target(target)
+    dolby = next(
+        item
+        for item in store.list_screenings(target["id"])
+        if item["start_time"] == "1000"
+    )
+    store.set_seat_preference(
+        dolby["id"],
+        current_seats(),
+        min_consecutive=2,
+        ticket_count=2,
+        free_seats=dolby["free_seats"],
+    )
+    listed = next(
+        item for item in store.list_screenings(target["id"]) if item["id"] == dolby["id"]
+    )
+    assert listed["seat_preference"]["min_consecutive"] == 2
+    assert listed["watched"] is True
+
+    def poll_with_free_seats(count: int) -> dict[str, Any]:
+        for row in session.payload["scheduleList"]:
+            if row["playSchdlNo"] == "2612161581041":
+                row["restSeatCnt"] = count
+        current = store.get_target(target["id"])
+        assert current is not None
+        summary = worker.process_target(current)
+        assert summary is not None
+        return summary
+
+    # Count unchanged: the seat map is not fetched.
+    assert poll_with_free_seats(3)["preferred_seat_alerts"] == 0
+    assert seat_calls == []
+
+    # One chosen seat opens but the rule needs two in a row: no alert, and the
+    # generic seat-increase alert stays silent for this screening.
+    seat_state["F7"] = True
+    summary = poll_with_free_seats(4)
+    assert summary["preferred_seat_alerts"] == 0
+    assert summary["seat_increase_count"] == 0
+    assert seat_calls == ["2612161581041"]
+
+    seat_state["F8"] = True
+    assert poll_with_free_seats(5)["preferred_seat_alerts"] == 1
+    # The same open seats do not alert twice.
+    assert poll_with_free_seats(6)["preferred_seat_alerts"] == 0
+
+    event = next(
+        item
+        for item in store.pending_events(limit=20)
+        if "preferred_seats" in item.payload
+    )
+    assert event.payload["preferred_seats"]["labels"] == ["F7", "F8"]
+    message = render_event_messages(event)[0]
+    assert "원하는 좌석 발생" in message
+    assert "F7, F8" in message
+    assert "preTikcetKind=TKA+%3A+2%2C" in message
+    push = render_web_push_payload(event, fallback_url="https://max.wondering.kr")
+    assert push["title"].startswith("원하는 좌석 F7, F8")
+
+
+def test_seat_map_is_rechecked_periodically_without_count_changes(
+    worker_context,  # noqa: F811
+    monkeypatch,
+) -> None:
+    _settings, _base_settings, store, worker = worker_context
+    session = FakeMegaboxSession()
+    seat_calls: list[str] = []
+
+    def get_seat_map(_self: MegaboxClient, play_schedule_no: str) -> dict[str, Any]:
+        seat_calls.append(play_schedule_no)
+        return {"seats": [seat("F7", 7, 6, free=False)]}
+
+    monkeypatch.setattr(MegaboxClient, "get_seat_map", get_seat_map)
+    monkeypatch.setattr(
+        "moviemax.console_worker.MegaboxClient",
+        lambda settings: MegaboxClient(settings, session),
+    )
+    target = store.create_target(
+        company_code="MEGABOX",
+        site_no="1581",
+        site_name="목동",
+        movie_no="26078700",
+        movie_name="둠스데이",
+        format_keyword="전체 포맷",
+    )
+    worker.process_target(target)
+    dolby = next(
+        item
+        for item in store.list_screenings(target["id"])
+        if item["start_time"] == "1000"
+    )
+    store.set_seat_preference(
+        dolby["id"], [seat("F7", 7, 6, free=False)], free_seats=dolby["free_seats"]
+    )
+    for _ in range(5):
+        current = store.get_target(target["id"])
+        assert current is not None
+        worker.process_target(current)
+    assert seat_calls == ["2612161581041"]
+
+
+def test_seat_preference_api_validates_against_live_map(
+    console_context,  # noqa: F811
+) -> None:
+    settings, store, catalog, _client = console_context
+    client_megabox = megabox_client()
+    client_megabox.get_seat_map = lambda _no: {  # type: ignore[method-assign]
+        "seats": [seat("F7", 7, 6, free=True), seat("F8", 8, 6, free=False)]
+    }
+    app = create_app(
+        settings, store=store, catalog_client=catalog, megabox_client=client_megabox
+    )
+    target = store.create_target(
+        company_code="MEGABOX",
+        site_no="1581",
+        site_name="목동",
+        movie_no="26078700",
+        movie_name="어벤져스: 둠스데이",
+        format_keyword="전체 포맷",
+    )
+    store.apply_snapshot(
+        target["id"],
+        target["version"],
+        client_megabox.fetch_movie("1581", "26078700"),
+    )
+    screening_id = store.list_screenings(target["id"])[0]["id"]
+    url = f"/api/v1/screenings/{screening_id}/seat-preference"
+    with TestClient(app) as client:
+        seat_map = client.get(f"/api/v1/screenings/{screening_id}/seat-map").json()
+        assert [s["label"] for s in seat_map["seats"]] == ["F7", "F8"]
+
+        bad = client.put(
+            url, json={"seat_ids": ["Z9"]}, headers=mutation_headers(settings)
+        )
+        assert bad.status_code == 400
+
+        saved = client.put(
+            url,
+            json={"seat_ids": ["F7", "F8"], "min_consecutive": 1, "ticket_count": 2},
+            headers=mutation_headers(settings),
+        )
+        assert saved.status_code == 200
+        # F7 was already open when saved, so it is the baseline, not an alert.
+        assert saved.json()["preference"]["matched"] == ["F7"]
+        assert store.list_screenings(target["id"])[0]["watched"] is True
+
+        cleared = client.put(
+            url, json={"seat_ids": []}, headers=mutation_headers(settings)
+        )
+        assert cleared.json() == {"preference": None}
+
+
+def test_cgv_screenings_reject_seat_preferences(console_context) -> None:  # noqa: F811
+    settings, store, _catalog, client = console_context
+    target = store.create_target(
+        site_no="0013",
+        site_name="용산아이파크몰",
+        movie_no="1",
+        movie_name="오디세이",
+        format_code="48",
+        format_keyword="IMAX",
+    )
+    from tests.test_console_store import screening
+
+    store.apply_snapshot(target["id"], target["version"], [screening()])
+    screening_id = store.list_screenings(target["id"])[0]["id"]
+    response = client.put(
+        f"/api/v1/screenings/{screening_id}/seat-preference",
+        json={"seat_ids": ["F7"]},
+        headers=mutation_headers(settings),
+    )
+    assert response.status_code == 400

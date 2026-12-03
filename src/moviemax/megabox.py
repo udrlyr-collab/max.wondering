@@ -15,6 +15,12 @@ from moviemax.models import Screening
 MEGABOX_COMPANY_CODE = "MEGABOX"
 MEGABOX_BASE_URL = "https://m.megabox.co.kr"
 _BOOKING_LIST_PATH = "/on/oh/ohb/SimpleBooking/selectBokdList.do"
+_SEAT_PREVIEW_PATH = "/on/oh/ohb/SimpleBooking/selectSeatPreviewInfo.do"
+# GERN_SELL is an ordinary open seat; SCT01 is an open special seat such as a
+# wheelchair space. SCT04 and anything unknown is treated as taken.
+_FREE_SEAT_STATUSES = {"GERN_SELL", "SCT01"}
+ADULT_TICKET_KIND = "TKA"
+MAX_TICKET_COUNT = 8
 _SELL_CHANNEL = "MOBILEWEB"
 
 
@@ -76,9 +82,50 @@ def movie_title(row: Mapping[str, Any]) -> str:
     return _text(row.get("rpstMovieNm")) or _text(row.get("movieNm"))
 
 
-def booking_url(play_schedule_no: str) -> str:
-    """Open the seat map of one screening, as the timetable's own link does."""
-    return f"{MEGABOX_BASE_URL}/booking/seat?{urlencode({'playSchdlNo': play_schedule_no})}"
+def booking_url(play_schedule_no: str, ticket_count: int = 0) -> str:
+    """Open the seat map of one screening, optionally with adults preselected."""
+    params = {"playSchdlNo": play_schedule_no}
+    if 0 < ticket_count <= MAX_TICKET_COUNT:
+        params["preTikcetKind"] = f"{ADULT_TICKET_KIND} : {ticket_count},"
+    return f"{MEGABOX_BASE_URL}/booking/seat?{urlencode(params)}"
+
+
+def preferred_free_seats(
+    seats: Sequence[Mapping[str, Any]],
+    preferred_ids: Sequence[str],
+    min_consecutive: int = 1,
+) -> list[dict[str, Any]]:
+    """Return the chosen seats that are open and satisfy the run-length rule.
+
+    With ``min_consecutive`` above one, only open chosen seats that sit next to
+    each other in the same row, in runs at least that long, count.
+    """
+    by_id = {str(seat["id"]): seat for seat in seats}
+    free = [
+        dict(by_id[seat_id])
+        for seat_id in dict.fromkeys(str(value) for value in preferred_ids)
+        if seat_id in by_id and by_id[seat_id].get("free")
+    ]
+    free.sort(key=lambda seat: (int(seat["y"]), int(seat["x"])))
+    if min_consecutive <= 1:
+        return free
+    matched: list[dict[str, Any]] = []
+    run: list[dict[str, Any]] = []
+    for seat in free:
+        previous = run[-1] if run else None
+        adjacent = (
+            previous is not None
+            and int(previous["y"]) == int(seat["y"])
+            and int(seat["x"]) == int(previous["x"]) + int(previous.get("width") or 1)
+        )
+        if not adjacent:
+            if len(run) >= min_consecutive:
+                matched.extend(run)
+            run = []
+        run.append(seat)
+    if len(run) >= min_consecutive:
+        matched.extend(run)
+    return matched
 
 
 class MegaboxClient:
@@ -94,10 +141,14 @@ class MegaboxClient:
             },
         )
 
-    def _post(self, body: Mapping[str, Any]) -> dict[str, Any]:
+    def _post(
+        self,
+        body: Mapping[str, Any],
+        path: str = _BOOKING_LIST_PATH,
+    ) -> dict[str, Any]:
         try:
             response = self.session.post(
-                f"{MEGABOX_BASE_URL}{_BOOKING_LIST_PATH}",
+                f"{MEGABOX_BASE_URL}{path}",
                 json={**body, "sellChnlCd": _SELL_CHANNEL},
                 timeout=self.settings.request_timeout_seconds,
             )
@@ -305,6 +356,36 @@ class MegaboxClient:
             ),
             key=lambda item: (item["movie_name"], item["movie_no"]),
         )
+
+    def get_seat_map(self, play_schedule_no: str) -> dict[str, Any]:
+        """Return every seat of one screening with its position and status."""
+        payload = self._post(
+            {"mobileAt": "Y", "playSchdlNo": play_schedule_no},
+            _SEAT_PREVIEW_PATH,
+        )
+        info = payload.get("seatPreviewInfo")
+        if not isinstance(info, Mapping):
+            raise MegaboxError("Megabox seat map is missing seatPreviewInfo")
+        seats = []
+        for index, row in enumerate(self._rows(info, "seatListSD01")):
+            context = f"seat row {index}"
+            row_name = _required(row, "rowNm", context)
+            seats.append(
+                {
+                    "id": _required(row, "seatUniqNo", context),
+                    "label": f"{row_name}{_text(row.get('seatNo'))}",
+                    "row": row_name,
+                    "x": _non_negative_int(row.get("horzCoorVal"), "horzCoorVal"),
+                    "y": _non_negative_int(row.get("vertCoorVal"), "vertCoorVal"),
+                    "width": max(1, int(row.get("horzSizeRt") or 1)),
+                    "free": _text(row.get("seatStatCd")) in _FREE_SEAT_STATUSES,
+                    "special": _text(row.get("seatClassCd")) not in {"", "GERN_CLS"},
+                    "note": _text(row.get("seatNotiMsg")),
+                }
+            )
+        if not seats:
+            raise MegaboxError("Megabox seat map has no seats")
+        return {"play_schedule_no": play_schedule_no, "seats": seats}
 
     def fetch_movie(
         self,

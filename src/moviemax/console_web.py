@@ -30,6 +30,8 @@ from moviemax.megabox import (
     MEGABOX_COMPANY_CODE,
     MegaboxClient,
     MegaboxError,
+    is_megabox,
+    preferred_free_seats,
 )
 from moviemax.polling import MAX_POLL_JITTER_SECONDS, MIN_POLL_INTERVAL_SECONDS
 from moviemax.telegram import TelegramClient, TelegramError
@@ -172,6 +174,17 @@ class WatchUpdate(StrictModel):
         ge=1,
         le=MAX_SEAT_CHANGE_THRESHOLD,
     )
+
+
+class SeatPreferenceUpdate(StrictModel):
+    seat_ids: list[str] = Field(default_factory=list, max_length=60)
+    min_consecutive: int = Field(default=1, ge=1, le=8)
+    ticket_count: int = Field(default=1, ge=1, le=8)
+
+    @field_validator("seat_ids")
+    @classmethod
+    def validate_seat_ids(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(_identifier(item, "좌석 번호") for item in value))
 
 
 class BulkWatchThresholdUpdate(StrictModel):
@@ -699,6 +712,59 @@ def create_app(
                 status.HTTP_404_NOT_FOUND, "상영 회차를 찾을 수 없습니다"
             ) from exc
         return {"watch": watch}
+
+    def _megabox_screening(screening_id: int) -> dict[str, Any]:
+        record = database.get_screening(screening_id)
+        if record is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "회차를 찾을 수 없습니다")
+        if not is_megabox(record["company_code"]):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "좌석 지정은 메가박스 회차에서만 사용할 수 있습니다",
+            )
+        return record
+
+    @app.get("/api/v1/screenings/{screening_id}/seat-map")
+    def screening_seat_map(screening_id: int) -> dict[str, Any]:
+        record = _megabox_screening(screening_id)
+        seat_map = megabox.get_seat_map(str(record["screening"]["sequence"]))
+        return {
+            "screening": record["screening"],
+            "seats": seat_map["seats"],
+            "preference": database.get_seat_preference(screening_id),
+        }
+
+    @app.put("/api/v1/screenings/{screening_id}/seat-preference")
+    def set_seat_preference(
+        screening_id: int,
+        payload: SeatPreferenceUpdate,
+    ) -> dict[str, Any]:
+        record = _megabox_screening(screening_id)
+        if not payload.seat_ids:
+            database.set_seat_preference(screening_id, [])
+            return {"preference": None}
+        # Resolve the ids against the live map so only real seats are stored,
+        # and remember which are open now so only later openings alert.
+        seats = megabox.get_seat_map(str(record["screening"]["sequence"]))["seats"]
+        by_id = {seat["id"]: seat for seat in seats}
+        unknown = [seat_id for seat_id in payload.seat_ids if seat_id not in by_id]
+        if unknown:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "좌석 배치가 바뀌었습니다. 좌석을 다시 선택하세요",
+            )
+        chosen = [by_id[seat_id] for seat_id in payload.seat_ids]
+        preference = database.set_seat_preference(
+            screening_id,
+            chosen,
+            min_consecutive=payload.min_consecutive,
+            ticket_count=payload.ticket_count,
+            matched=preferred_free_seats(
+                seats, payload.seat_ids, payload.min_consecutive
+            ),
+            free_seats=int(record["screening"].get("free_seats") or 0),
+        )
+        return {"preference": preference}
 
     @app.put("/api/v1/targets/{target_id}/watches")
     def set_target_watch_thresholds(

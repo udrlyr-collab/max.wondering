@@ -82,7 +82,10 @@ def render_web_push_payload(
     except (TypeError, ValueError) as exc:
         raise ValueError("seat-increase event has invalid seat counts") from exc
     delta = after - before
-    if delta <= 0:
+    preferred = event.payload.get("preferred_seats")
+    if not isinstance(preferred, Mapping):
+        preferred = None
+    if delta <= 0 and preferred is None:
         raise ValueError("seat-increase event does not contain an increase")
 
     movie_name = str(screening.get("movie_name") or "영화")
@@ -110,6 +113,19 @@ def render_web_push_payload(
         )
     else:
         click_url = fallback_url
+    if preferred is not None:
+        labels = ", ".join(str(label) for label in preferred.get("labels") or [])
+        ticket_count = int(preferred.get("ticket_count") or 0)
+        return {
+            "title": f"원하는 좌석 {labels} · {movie_name}",
+            "body": (
+                f"{site_name} · {format_name} · {session}\n"
+                f"{screen_name} · 누르면 좌석 화면"
+                + (f" (성인 {ticket_count}명)" if ticket_count else "")
+            ),
+            "tag": f"moviemax-{event.event_key}",
+            "url": click_url,
+        }
     return {
         "title": f"잔여석 +{delta} · {movie_name}",
         "body": (

@@ -2987,3 +2987,121 @@ code {
     max-width: none;
   }
 }
+
+/* Seat picker */
+.seat-modal {
+  width: min(860px, calc(100vw - 28px));
+}
+
+.seat-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 10px;
+  color: var(--muted-strong);
+  font-size: 11px;
+}
+
+.seat-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.seat-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--line-strong);
+}
+
+.seat-map-scroll {
+  overflow: auto;
+  max-height: min(52vh, 460px);
+  padding: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  touch-action: pan-x pan-y;
+}
+
+.seat-screen {
+  margin: 0 auto 14px;
+  max-width: 70%;
+  padding: 3px 0;
+  border-bottom: 2px solid var(--line-strong);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+
+.seat-map {
+  display: grid;
+  gap: 3px;
+  justify-content: center;
+  user-select: none;
+}
+
+.seat-map-status {
+  grid-column: 1 / -1;
+  margin: 24px 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.seat {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--muted-strong);
+  font: inherit;
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.seat-swatch.is-free,
+.seat.is-free {
+  border-color: var(--up);
+  background: var(--up-bg);
+  color: var(--up);
+}
+
+.seat-swatch.is-sold,
+.seat.is-sold {
+  border-color: var(--line);
+  background: var(--line);
+  color: var(--muted);
+}
+
+.seat-swatch.is-special,
+.seat.is-special {
+  box-shadow: inset 0 -3px 0 var(--blue);
+}
+
+.seat-swatch.is-selected,
+.seat.is-selected {
+  border-color: var(--ink-strong);
+  background: var(--ink-strong);
+  color: #fff;
+}
+
+.seat:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.seat-options {
+  margin-top: 12px;
+}
+
+.seat-pick-button.is-on {
+  border-color: var(--ink-strong);
+}
