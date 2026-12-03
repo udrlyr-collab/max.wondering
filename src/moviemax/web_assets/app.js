@@ -1,5 +1,7 @@
 "use strict";
 
+const MAX_PREFERRED_SEATS = 1000;
+
 const state = {
   targets: [],
   selectedTargetId: null,
@@ -2528,6 +2530,10 @@ async function saveSeatPreference(event, { clear = false } = {}) {
   const picker = state.seatPicker;
   if (!picker.screeningId) return;
   const button = byId(clear ? "clearSeatPreference" : "saveSeatPreference");
+  if (!clear && picker.selected.size > MAX_PREFERRED_SEATS) {
+    showToast(`좌석은 최대 ${MAX_PREFERRED_SEATS}석까지 지정할 수 있습니다.`, true);
+    return;
+  }
   setButtonBusy(button, true);
   try {
     await api(`/api/v1/screenings/${picker.screeningId}/seat-preference`, {

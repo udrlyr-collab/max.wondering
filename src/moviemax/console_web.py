@@ -22,6 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from moviemax.cgv import CgvClient, CgvError
 from moviemax.console_config import ConsoleSettings
 from moviemax.console_store import (
+    MAX_PREFERRED_SEATS,
     MAX_SEAT_CHANGE_THRESHOLD,
     ConsoleStore,
     StaleVersionError,
@@ -177,7 +178,7 @@ class WatchUpdate(StrictModel):
 
 
 class SeatPreferenceUpdate(StrictModel):
-    seat_ids: list[str] = Field(default_factory=list, max_length=60)
+    seat_ids: list[str] = Field(default_factory=list, max_length=MAX_PREFERRED_SEATS)
     min_consecutive: int = Field(default=1, ge=1, le=8)
     ticket_count: int = Field(default=1, ge=1, le=8)
 

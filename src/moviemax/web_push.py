@@ -114,7 +114,8 @@ def render_web_push_payload(
     else:
         click_url = fallback_url
     if preferred is not None:
-        labels = ", ".join(str(label) for label in preferred.get("labels") or [])
+        seats = [str(label) for label in preferred.get("labels") or []]
+        labels = ", ".join(seats[:6]) + (f" 외 {len(seats) - 6}석" if len(seats) > 6 else "")
         ticket_count = int(preferred.get("ticket_count") or 0)
         return {
             "title": f"원하는 좌석 {labels} · {movie_name}",

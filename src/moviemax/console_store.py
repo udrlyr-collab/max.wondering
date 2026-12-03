@@ -30,6 +30,8 @@ class StaleVersionError(RuntimeError):
 
 
 MAX_SEAT_CHANGE_THRESHOLD = (1 << 53) - 1
+# Enough for any hall, so a whole-room drag still saves.
+MAX_PREFERRED_SEATS = 1000
 SQLITE_BUSY_TIMEOUT_MS = 30_000
 
 
@@ -1812,8 +1814,8 @@ class ConsoleStore:
             }
             for seat in seats
         ]
-        if len(stored) > 60:
-            raise ValueError("at most 60 seats can be chosen")
+        if len(stored) > MAX_PREFERRED_SEATS:
+            raise ValueError(f"at most {MAX_PREFERRED_SEATS} seats can be chosen")
         now = _now()
         with self._connection(immediate=True) as connection:
             if connection.execute(
@@ -1964,7 +1966,8 @@ class ConsoleStore:
                 created_at=observed_at,
                 event_key=(
                     f"{row['target_id']}:{screening_id}:seats:"
-                    f"{','.join(matched_ids)}:{observed_at}"
+                    f"{hashlib.sha256(','.join(matched_ids).encode()).hexdigest()[:16]}:"
+                    f"{observed_at}"
                 ),
             )
 

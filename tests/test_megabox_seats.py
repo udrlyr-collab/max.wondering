@@ -287,3 +287,35 @@ def test_cgv_screenings_reject_seat_preferences(console_context) -> None:  # noq
         headers=mutation_headers(settings),
     )
     assert response.status_code == 400
+
+
+def test_large_seat_selection_is_saved(console_context) -> None:  # noqa: F811
+    settings, store, catalog, _client = console_context
+    client_megabox = megabox_client()
+    many = [seat(f"S{index}", index % 22, index // 22, free=False) for index in range(70)]
+    client_megabox.get_seat_map = lambda _no: {"seats": many}  # type: ignore[method-assign]
+    app = create_app(
+        settings, store=store, catalog_client=catalog, megabox_client=client_megabox
+    )
+    target = store.create_target(
+        company_code="MEGABOX",
+        site_no="1581",
+        site_name="목동",
+        movie_no="26078700",
+        movie_name="둠스데이",
+        format_keyword="전체 포맷",
+    )
+    store.apply_snapshot(
+        target["id"],
+        target["version"],
+        client_megabox.fetch_movie("1581", "26078700"),
+    )
+    screening_id = store.list_screenings(target["id"])[0]["id"]
+    with TestClient(app) as client:
+        saved = client.put(
+            f"/api/v1/screenings/{screening_id}/seat-preference",
+            json={"seat_ids": [item["id"] for item in many]},
+            headers=mutation_headers(settings),
+        )
+    assert saved.status_code == 200
+    assert len(saved.json()["preference"]["seats"]) == 70

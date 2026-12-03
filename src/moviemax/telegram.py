@@ -121,13 +121,19 @@ def _screening_event_messages(event: OutboxEvent, title: str) -> list[str]:
     return _assemble_messages(header, entries, [])
 
 
+def _seat_list(values: Any, limit: int = 20) -> str:
+    seats = [str(value) for value in values or []]
+    shown = ", ".join(seats[:limit])
+    return f"{shown} 외 {len(seats) - limit}석" if len(seats) > limit else shown
+
+
 def _preferred_seat_messages(
     chain: str,
     item: Screening,
     preferred: dict[str, Any],
 ) -> list[str]:
-    labels = ", ".join(str(label) for label in preferred.get("labels") or [])
-    new_labels = ", ".join(str(label) for label in preferred.get("new_labels") or [])
+    labels = _seat_list(preferred.get("labels"))
+    new_labels = _seat_list(preferred.get("new_labels"))
     run = int(preferred.get("min_consecutive") or 1)
     tickets = int(preferred.get("ticket_count") or 0)
     lines = [
