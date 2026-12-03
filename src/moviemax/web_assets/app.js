@@ -25,6 +25,8 @@ const state = {
   workerOk: null,
   catalog: null,
   catalogMovies: [],
+  targetChain: "cgv",
+  megabox: { regions: null, movies: [] },
   filter: "all",
   refreshing: false,
   refreshRequest: null,
@@ -312,6 +314,14 @@ function selectedTarget() {
   return state.targets.find((target) => target.id === state.selectedTargetId) || null;
 }
 
+function isMegaboxTarget(target) {
+  return String(target?.company_code || "").toUpperCase() === "MEGABOX";
+}
+
+function chainLabel(target) {
+  return isMegaboxTarget(target) ? "메가박스" : "CGV";
+}
+
 function targetFormatLabel(target) {
   return target?.format_name || target?.format_keyword || "상영 포맷 미확인";
 }
@@ -424,7 +434,7 @@ function pollStatusText(target, now = Date.now()) {
   if (phase === "disabled") return `감지 중지됨 · 감지 실행을 켜면 다시 조회합니다${suffix}`;
   if (phase === "running") {
     const started = target.last_started_at ? ` · 시작 ${humanDateTime(target.last_started_at)}` : "";
-    return `CGV 조회 중${started}${suffix}`;
+    return `${chainLabel(target)} 조회 중${started}${suffix}`;
   }
   if (phase === "queued") {
     const requestedAt = timestampMs(target.refresh_requested_at);
@@ -458,7 +468,7 @@ function syncRefreshButton(target) {
     button.title = "즉시 조회 요청이 워커 대기열에 있습니다";
   } else if (phase === "running") {
     label.textContent = "↻ 조회 중…";
-    button.title = "CGV 상영시간표를 조회하고 있습니다";
+    button.title = `${chainLabel(target)} 상영시간표를 조회하고 있습니다`;
   } else {
     label.textContent = "↻ 새로 조회";
     button.title = "현재 대상을 즉시 조회합니다";
@@ -524,10 +534,10 @@ function renderTargets() {
     const formatName = targetFormatLabel(target);
     return `
       <button class="target-item ${active ? "is-active" : ""}" data-target-id="${target.id}" type="button" aria-pressed="${active}" aria-label="${escapeHtml(target.site_name)} ${escapeHtml(target.movie_name)} ${escapeHtml(formatName)} 선택, ${statusLabel}">
-        <span class="target-glyph">${escapeHtml(formatBadge(formatName))}</span>
+        <span class="target-glyph">${escapeHtml(isMegaboxTarget(target) ? "MB" : formatBadge(formatName))}</span>
         <span class="target-copy">
           <strong>${escapeHtml(target.movie_name)}</strong>
-          <small>${escapeHtml(target.site_name)} · ${escapeHtml(formatName)}</small>
+          <small>${escapeHtml(chainLabel(target))} ${escapeHtml(target.site_name)} · ${escapeHtml(formatName)}</small>
         </span>
         <span class="mini-dot ${dotClass}" aria-hidden="true"></span>
       </button>`;
@@ -590,7 +600,7 @@ function renderDashboard() {
   if (!target) return;
 
   const formatName = targetFormatLabel(target);
-  byId("targetKicker").textContent = `CGV ${target.site_name} · ${formatName}`;
+  byId("targetKicker").textContent = `${chainLabel(target)} ${target.site_name} · ${formatName}`;
   byId("targetTitle").textContent = target.movie_name;
   byId("scheduleTitle").textContent = `${formatName} 상영 회차`;
   const pollJitter = Number(target.poll_jitter_seconds ?? 0);
@@ -2390,7 +2400,13 @@ async function openTargetDialog() {
   byId("createTelegramUser").innerHTML = telegramUserOptions();
   targetTelegramFeedback("createTelegramFeedback");
   renderCreateTelegramSettings();
-  showDialog(byId("targetDialog"), byId("siteSelect"));
+  setTargetChain(state.targetChain);
+  showDialog(byId("targetDialog"), byId(state.targetChain === "megabox" ? "megaboxRegionSelect" : "siteSelect"));
+  if (state.targetChain === "megabox") await loadMegaboxRegions();
+  else await loadCgvSites();
+}
+
+async function loadCgvSites() {
   if (state.catalog) return;
   try {
     const data = await api("/api/v1/catalog/sites");
@@ -2489,7 +2505,98 @@ function loadFormats(movieNo) {
   updateSelectionPreview();
 }
 
+function setTargetChain(chain) {
+  state.targetChain = chain === "megabox" ? "megabox" : "cgv";
+  const megabox = state.targetChain === "megabox";
+  for (const input of document.querySelectorAll('input[name="targetChain"]')) {
+    input.checked = input.value === state.targetChain;
+  }
+  byId("cgvFields").hidden = megabox;
+  byId("megaboxFields").hidden = !megabox;
+  for (const id of ["siteSelect", "movieSelect", "formatSelect"]) byId(id).required = !megabox;
+  for (const id of ["megaboxRegionSelect", "megaboxSiteSelect", "megaboxMovieSelect"]) byId(id).required = megabox;
+  updateSelectionPreview();
+}
+
+async function changeTargetChain(chain) {
+  setTargetChain(chain);
+  if (state.targetChain === "megabox") await loadMegaboxRegions();
+  else await loadCgvSites();
+}
+
+function resetSelect(id, message) {
+  const select = byId(id);
+  select.disabled = true;
+  select.innerHTML = `<option value="">${escapeHtml(message)}</option>`;
+}
+
+async function loadMegaboxRegions() {
+  if (state.megabox.regions) return;
+  const regionSelect = byId("megaboxRegionSelect");
+  resetSelect("megaboxRegionSelect", "지역 목록 불러오는 중…");
+  try {
+    const data = await api("/api/v1/megabox/sites");
+    state.megabox.regions = Array.isArray(data.regions) ? data.regions : [];
+    regionSelect.innerHTML = '<option value="">지역을 선택하세요</option>' + state.megabox.regions
+      .map((region) => `<option value="${escapeHtml(region.code)}">${escapeHtml(region.name)} · ${(region.sites || []).length}곳</option>`)
+      .join("");
+    regionSelect.disabled = !state.megabox.regions.length;
+  } catch (error) {
+    reportError(error);
+    regionSelect.innerHTML = '<option value="">지역 목록 조회 실패</option>';
+  }
+}
+
+function loadMegaboxSites(regionCode) {
+  state.megabox.movies = [];
+  resetSelect("megaboxMovieSelect", "먼저 지점을 선택하세요");
+  const region = (state.megabox.regions || []).find((item) => String(item.code) === regionCode);
+  if (!region) {
+    resetSelect("megaboxSiteSelect", "먼저 지역을 선택하세요");
+    updateSelectionPreview();
+    return;
+  }
+  const siteSelect = byId("megaboxSiteSelect");
+  siteSelect.innerHTML = '<option value="">지점을 선택하세요</option>' + (region.sites || []).map((site) => {
+    const unavailable = site.status && site.status !== "운영중";
+    return `<option value="${escapeHtml(site.site_no)}" data-site-name="${escapeHtml(site.site_name)}" ${unavailable ? "disabled" : ""}>${escapeHtml(site.site_name)}${unavailable ? ` · ${escapeHtml(site.status)}` : ""}</option>`;
+  }).join("");
+  siteSelect.disabled = false;
+  updateSelectionPreview();
+}
+
+async function loadMegaboxMovies(siteNo) {
+  state.megabox.movies = [];
+  resetSelect("megaboxMovieSelect", siteNo ? "모든 날짜의 시간표 조회 중…" : "먼저 지점을 선택하세요");
+  updateSelectionPreview();
+  if (!siteNo) return;
+  const movieSelect = byId("megaboxMovieSelect");
+  try {
+    const data = await api(`/api/v1/megabox/sites/${encodeURIComponent(siteNo)}/movies`);
+    if (byId("megaboxSiteSelect").value !== siteNo) return;
+    state.megabox.movies = Array.isArray(data.movies) ? data.movies : [];
+    movieSelect.innerHTML = state.megabox.movies.length
+      ? '<option value="">영화를 선택하세요</option>' + state.megabox.movies.map((movie, index) => `<option value="${index}">${escapeHtml(movie.movie_name)} · ${(movie.dates || []).length}일 · ${escapeHtml(movie.screening_count)}회차</option>`).join("")
+      : '<option value="">현재 확인되는 상영 영화가 없습니다</option>';
+    movieSelect.disabled = !state.megabox.movies.length;
+  } catch (error) {
+    if (byId("megaboxSiteSelect").value !== siteNo) return;
+    reportError(error);
+    movieSelect.innerHTML = '<option value="">영화 목록 조회 실패</option>';
+  }
+  updateSelectionPreview();
+}
+
+function megaboxSelection() {
+  const siteOption = byId("megaboxSiteSelect").selectedOptions[0];
+  const value = byId("megaboxMovieSelect").value;
+  if (!siteOption?.value || value === "") return null;
+  const movie = state.megabox.movies[Number(value)];
+  return movie ? { siteOption, megaboxMovie: movie } : null;
+}
+
 function targetSelection() {
+  if (state.targetChain === "megabox") return megaboxSelection();
   const siteOption = byId("siteSelect").selectedOptions[0];
   const movieOption = byId("movieSelect").selectedOptions[0];
   const format = selectedCatalogFormat();
@@ -2500,6 +2607,19 @@ function targetSelection() {
 function updateSelectionPreview() {
   const selection = targetSelection();
   byId("createTarget").disabled = !selection;
+  if (state.targetChain === "megabox") {
+    const movie = selection?.megaboxMovie;
+    if (!movie) {
+      byId("selectionPreview").innerHTML = '<span aria-hidden="true">◌</span><p>지점과 영화를 고르면 모든 상영관·회차가 목록에 나타납니다. 추적할 회차의 조회를 켜세요.</p>';
+      return;
+    }
+    const screens = (movie.screen_names || []).slice(0, 3);
+    const screenSummary = screens.length
+      ? `${screens.join(", ")}${movie.screen_names.length > screens.length ? ` 외 ${movie.screen_names.length - screens.length}개` : ""}`
+      : "상영관 정보 미확인";
+    byId("selectionPreview").innerHTML = `<span aria-hidden="true">◎</span><p><strong>메가박스 ${escapeHtml(selection.siteOption.dataset.siteName)}</strong><br>${escapeHtml(movie.movie_name)} · ${escapeHtml((movie.dates || []).length)}일 · ${escapeHtml(movie.screening_count)}회차<br>${escapeHtml(screenSummary)}</p>`;
+    return;
+  }
   if (!selection) {
     byId("selectionPreview").innerHTML = '<span aria-hidden="true">◌</span><p>현재 CGV 시간표에서 확인되는 영화와 상영 포맷을 표시합니다.</p>';
     return;
@@ -2519,7 +2639,6 @@ async function createTarget(event) {
   event.preventDefault();
   const selection = targetSelection();
   if (!selection) return;
-  const { siteOption, movieOption, format } = selection;
   const telegramEnabled = byId("createTelegramEnabled").checked;
   const telegramChatId = byId("createTelegramUser").value;
   if (telegramEnabled && !telegramChatId) {
@@ -2533,12 +2652,20 @@ async function createTarget(event) {
     const result = await api("/api/v1/targets", {
       method: "POST",
       body: {
-        site_no: siteOption.value,
-        site_name: siteOption.dataset.siteName,
-        movie_no: movieOption.value,
-        movie_name: movieOption.dataset.movieName,
-        format_code: String(format.format_code),
-        format_name: String(format.format_name),
+        ...(selection.megaboxMovie ? {
+          chain: "megabox",
+          site_no: selection.siteOption.value,
+          site_name: selection.siteOption.dataset.siteName,
+          movie_no: String(selection.megaboxMovie.movie_no),
+          movie_name: String(selection.megaboxMovie.movie_name),
+        } : {
+          site_no: selection.siteOption.value,
+          site_name: selection.siteOption.dataset.siteName,
+          movie_no: selection.movieOption.value,
+          movie_name: selection.movieOption.dataset.movieName,
+          format_code: String(selection.format.format_code),
+          format_name: String(selection.format.format_name),
+        }),
         telegram_enabled: telegramEnabled,
         telegram_chat_id: telegramEnabled ? telegramChatId : null,
         telegram_notify_new: byId("createTelegramNotifyNew").checked,
@@ -2879,6 +3006,12 @@ byId("refreshTargetTelegramUsers").addEventListener("click", () => refreshTarget
 byId("siteSelect").addEventListener("change", (event) => loadMovies(event.target.value).catch(reportError));
 byId("movieSelect").addEventListener("change", (event) => loadFormats(event.target.value));
 byId("formatSelect").addEventListener("change", updateSelectionPreview);
+for (const input of document.querySelectorAll('input[name="targetChain"]')) {
+  input.addEventListener("change", (event) => changeTargetChain(event.target.value).catch(reportError));
+}
+byId("megaboxRegionSelect").addEventListener("change", (event) => loadMegaboxSites(event.target.value));
+byId("megaboxSiteSelect").addEventListener("change", (event) => loadMegaboxMovies(event.target.value).catch(reportError));
+byId("megaboxMovieSelect").addEventListener("change", updateSelectionPreview);
 byId("targetForm").addEventListener("submit", (event) => createTarget(event).catch(reportError));
 byId("createTelegramEnabled").addEventListener("change", () => {
   renderCreateTelegramSettings();

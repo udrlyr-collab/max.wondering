@@ -44,9 +44,9 @@ def test_dashboard_loads_spacious_refined_visual_layer() -> None:
     page = (ASSET_DIR / "index.html").read_text(encoding="utf-8")
     stylesheet = (ASSET_DIR / "refined.css").read_text(encoding="utf-8")
 
-    assert "/assets/refined.css?v=20260729-1" in page
-    assert "/assets/styles.css?v=20260729-1" in page
-    assert "/assets/app.js?v=20260729-1" in page
+    assert "/assets/refined.css?v=20261203-1" in page
+    assert "/assets/styles.css?v=20261203-1" in page
+    assert "/assets/app.js?v=20261203-1" in page
     assert 'class="product-brand"' in page
     assert "--page-gutter: clamp(18px, 2vw, 32px)" in stylesheet
     assert "--surface-strong: #171a17" in stylesheet
@@ -154,8 +154,8 @@ def test_target_dialog_requires_an_exact_movie_format_selection() -> None:
         'byId("formatSelect").addEventListener("change", updateSelectionPreview)'
         in script
     )
-    assert "format_code: String(format.format_code)" in script
-    assert "format_name: String(format.format_name)" in script
+    assert "format_code: String(selection.format.format_code)" in script
+    assert "format_name: String(selection.format.format_name)" in script
     assert ".target-format-field {\n  grid-column: 1 / -1;\n}" in stylesheet
 
 
@@ -168,7 +168,7 @@ def test_dashboard_identifies_targets_and_alerts_by_selected_format() -> None:
     assert "포맷 / 상영관" in script
     assert "상영 포맷 미확인" in script
     assert "새 상영 회차 감지" in script
-    assert "극장과 영화, 추적할 상영 포맷을 차례로 선택하세요." in page
+    assert "영화관 체인을 고른 뒤 추적할 대상을 차례로 선택하세요." in page
     for legacy_copy in (
         "IMAX 감지 콘솔",
         "IMAX 감지 현황",

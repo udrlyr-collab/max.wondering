@@ -2943,3 +2943,40 @@ code {
     align-items: stretch;
   }
 }
+
+.chain-switch {
+  display: inline-flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+}
+
+.chain-switch label {
+  position: relative;
+  padding: 6px 14px;
+  border-radius: 999px;
+  color: var(--muted-strong);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chain-switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chain-switch label:has(input:checked) {
+  background: var(--surface);
+  color: var(--ink-strong);
+  box-shadow: 0 1px 2px rgb(16 25 35 / 12%);
+}
+
+.chain-switch label:has(input:focus-visible) {
+  outline: 2px solid var(--ink-strong);
+  outline-offset: 2px;
+}

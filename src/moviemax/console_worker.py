@@ -14,6 +14,7 @@ from moviemax.config import Settings
 from moviemax.console_config import ConsoleSettings
 from moviemax.console_store import ConsoleStore, StaleVersionError
 from moviemax.locking import BlockingFileLock
+from moviemax.megabox import MegaboxClient, is_megabox
 from moviemax.models import Screening
 from moviemax.polling import jittered_delay_seconds
 from moviemax.telegram import TelegramClient, TelegramError, render_event_messages
@@ -75,6 +76,11 @@ class ConsoleWorker:
         return CgvClient(settings)
 
     def fetch_target(self, target: dict[str, Any]) -> list[Screening]:
+        if is_megabox(target["company_code"]):
+            return MegaboxClient(self.base_settings).fetch_movie(
+                str(target["site_no"]),
+                str(target["movie_no"]),
+            )
         client = self._client_for_target(target)
         movie_no = str(target["movie_no"])
         dates = client.get_screening_dates(movie_no)
@@ -96,6 +102,8 @@ class ConsoleWorker:
     ) -> dict[int, list[Screening]]:
         if not targets:
             return {}
+        if is_megabox(targets[0]["company_code"]):
+            return self._fetch_megabox_targets(targets)
         source = targets[0]
         movie_no = str(source["movie_no"])
         source_client = self._client_for_target(source)
@@ -114,6 +122,22 @@ class ConsoleWorker:
                     client.parse_screening_rows(movie_no, screening_date, rows)
                 )
         return screenings
+
+    def _fetch_megabox_targets(
+        self,
+        targets: list[dict[str, Any]],
+    ) -> dict[int, list[Screening]]:
+        """Poll each branch date once and share the rows across movies."""
+        client = MegaboxClient(self.base_settings)
+        rows_by_date = client.get_site_rows_by_date(str(targets[0]["site_no"]))
+        return {
+            int(target["id"]): [
+                screening
+                for rows in rows_by_date.values()
+                for screening in client.parse_movie_rows(str(target["movie_no"]), rows)
+            ]
+            for target in targets
+        }
 
     def process_target(
         self,
@@ -443,10 +467,13 @@ class ConsoleWorker:
                 self.deliver_pending_web_push()
                 groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
                 for target in self.store.due_targets(limit=10):
+                    # Megabox schedules are fetched per branch, not per movie.
                     key = (
                         str(target["company_code"]),
                         str(target["site_no"]),
-                        str(target["movie_no"]),
+                        ""
+                        if is_megabox(target["company_code"])
+                        else str(target["movie_no"]),
                     )
                     groups.setdefault(key, []).append(target)
 

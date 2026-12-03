@@ -100,7 +100,10 @@ def render_web_push_payload(
         parsed_booking.scheme == "https"
         and parsed_booking.username is None
         and parsed_booking.password is None
-        and (booking_host == "cgv.co.kr" or booking_host.endswith(".cgv.co.kr"))
+        and any(
+            booking_host == domain or booking_host.endswith(f".{domain}")
+            for domain in ("cgv.co.kr", "megabox.co.kr")
+        )
     ):
         click_url = (
             f"{fallback_url.rstrip('/')}/booking?url={quote(booking_url, safe='')}"

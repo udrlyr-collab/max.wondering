@@ -7,12 +7,12 @@
     <meta name="theme-color" content="#f2f3ef">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="MovieMax">
-    <title>max.wondering — CGV 상영 감지 콘솔</title>
-    <meta name="description" content="CGV 상영 회차와 잔여석을 포맷별로 추적하는 개인 관리 콘솔">
+    <title>max.wondering — CGV·메가박스 상영 감지 콘솔</title>
+    <meta name="description" content="CGV·메가박스 상영 회차와 잔여석을 추적하는 개인 관리 콘솔">
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-    <link rel="stylesheet" href="/assets/styles.css?v=20260729-1">
-    <link rel="stylesheet" href="/assets/refined.css?v=20260729-1">
-    <script src="/assets/app.js?v=20260729-1" defer></script>
+    <link rel="stylesheet" href="/assets/styles.css?v=20261203-1">
+    <link rel="stylesheet" href="/assets/refined.css?v=20261203-1">
+    <script src="/assets/app.js?v=20261203-1" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#mainContent">본문으로 바로가기</a>
@@ -300,11 +300,15 @@
         <div class="modal-heading">
           <div>
             <h2 id="targetDialogTitle">감시 대상 추가</h2>
-            <p id="targetDialogDescription">극장과 영화, 추적할 상영 포맷을 차례로 선택하세요.</p>
+            <p id="targetDialogDescription">영화관 체인을 고른 뒤 추적할 대상을 차례로 선택하세요.</p>
           </div>
           <button class="icon-button dialog-close" type="button" aria-label="닫기">×</button>
         </div>
-        <div class="form-grid">
+        <div class="chain-switch" role="radiogroup" aria-label="영화관 체인">
+          <label><input type="radio" name="targetChain" value="cgv" checked> CGV</label>
+          <label><input type="radio" name="targetChain" value="megabox"> 메가박스</label>
+        </div>
+        <div class="form-grid" id="cgvFields">
           <label>
             <span>극장</span>
             <select id="siteSelect" required>
@@ -321,6 +325,26 @@
             <span>상영 포맷</span>
             <select id="formatSelect" required disabled>
               <option value="">먼저 영화를 선택하세요</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-grid" id="megaboxFields" hidden>
+          <label>
+            <span>지역</span>
+            <select id="megaboxRegionSelect" disabled>
+              <option value="">지역 목록 불러오는 중…</option>
+            </select>
+          </label>
+          <label>
+            <span>지점</span>
+            <select id="megaboxSiteSelect" disabled>
+              <option value="">먼저 지역을 선택하세요</option>
+            </select>
+          </label>
+          <label class="target-format-field">
+            <span>상영 영화</span>
+            <select id="megaboxMovieSelect" disabled>
+              <option value="">먼저 지점을 선택하세요</option>
             </select>
           </label>
         </div>

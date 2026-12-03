@@ -19,6 +19,8 @@ MovieMax는 CGV 영화의 선택한 상영 포맷별 회차를 주기적으로 �
 - 날짜·시간·상영관·포맷·예매 상태·잔여석/전체 좌석 확인
 - 즉시 조회 요청, 워커 상태와 최근 알림 이벤트 확인
 - Telegram 봇 토큰과 알림 채팅 연결, 시험 메시지 전송
+- 메가박스 지역·지점·영화를 골라 감시 대상 추가: 그 영화의 모든 날짜·상영관·회차가 표시되며, 추적할 회차의 증가 알림을 켭니다
+- 워커 정지 감시: 웹 프로세스가 워커 heartbeat를 1분마다 확인해 3분 넘게 갱신이 없거나 대상 조회가 3회 이상 연속 실패하면 관리자 Telegram 채팅으로 한 번 알리고, 복구되면 다시 알립니다
 - 기기별 브라우저 Web Push 연결·시험·해제
 
 알림 판정은 다음과 같습니다.
@@ -377,6 +379,8 @@ sudo docker compose -f compose.yaml -f compose.secrets.yaml ps
 `moviemax-data` volume에는 SQLite DB, 상영 회차 이력, Telegram/Web Push 전달 상태, Push 구독·VAPID 키와 워커 heartbeat가 들어 있습니다. 업데이트 전에 volume과 `secrets/app_encryption_key`를 모두 백업하세요. `down -v` 또는 `docker volume rm moviemax-data`는 데이터를 삭제합니다.
 
 ## CGV 비공식 API 의존성과 장애 판단
+
+메가박스 대상은 모바일 예매 페이지가 쓰는 `https://m.megabox.co.kr/on/oh/ohb/SimpleBooking/selectBokdList.do`를 지점·날짜별로 호출합니다. 메가박스는 같은 영화도 포맷마다 `movieNo`가 달라 대표 번호 `rpstMovieNo`로 묶어 저장합니다. 이 경로 역시 비공식이므로 응답 형식이 바뀌면 코드 수정이 필요합니다.
 
 이 프로젝트는 CGV가 예매 페이지에서 사용하는 다음 내부 JSON 경로를 현재 코드 기준으로 호출합니다.
 

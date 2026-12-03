@@ -8,6 +8,23 @@ from curl_cffi import requests
 
 from moviemax.models import OutboxEvent, Screening
 
+_MEGABOX_COMPANY_CODE = "MEGABOX"
+
+
+def _chain(screening: Screening) -> str:
+    if screening.company_code.upper() == _MEGABOX_COMPANY_CODE:
+        return "메가박스"
+    return "CGV"
+
+
+def _event_chain(event: OutboxEvent) -> str:
+    items = event.payload.get("screenings") or [
+        change.get("screening") or {} for change in event.payload.get("changes", [])
+    ]
+    first = items[0] if items else {}
+    company = str(first.get("company_code") or "").upper()
+    return "메가박스" if company == _MEGABOX_COMPANY_CODE else "CGV"
+
 
 class TelegramError(RuntimeError):
     """Raised when Telegram rejects or cannot receive a message."""
@@ -88,7 +105,7 @@ def _screening_event_messages(event: OutboxEvent, title: str) -> list[str]:
     first = screenings[0]
     header = [
         title,
-        f"<b>{_safe(first.movie_name)}</b> · CGV {_safe(first.site_name)}",
+        f"<b>{_safe(first.movie_name)}</b> · {_chain(first)} {_safe(first.site_name)}",
         "",
     ]
     entries = [
@@ -105,15 +122,16 @@ def _screening_event_messages(event: OutboxEvent, title: str) -> list[str]:
 
 
 def render_event_messages(event: OutboxEvent) -> list[str]:
+    chain = _event_chain(event)
     if event.kind == "new_screenings":
         return _screening_event_messages(
             event,
-            "🎬 <b>CGV 새 예매 회차 감지</b>",
+            f"🎬 <b>{chain} 새 예매 회차 감지</b>",
         )
     if event.kind == "booking_opened":
         return _screening_event_messages(
             event,
-            "🚨 <b>CGV 예매 오픈 감지</b>",
+            f"🚨 <b>{chain} 예매 오픈 감지</b>",
         )
     if event.kind in {"seat_increases", "seat_decreases"}:
         changes = event.payload.get("changes", [])
@@ -128,11 +146,11 @@ def render_event_messages(event: OutboxEvent) -> list[str]:
         increasing = event.kind == "seat_increases"
         header = [
             (
-                "🎟️ <b>CGV 잔여석 증가 감지</b>"
+                f"🎟️ <b>{chain} 잔여석 증가 감지</b>"
                 if increasing
-                else "🔻 <b>CGV 잔여석 감소 감지</b>"
+                else f"🔻 <b>{chain} 잔여석 감소 감지</b>"
             ),
-            f"<b>{_safe(first.movie_name)}</b> · CGV {_safe(first.site_name)}",
+            f"<b>{_safe(first.movie_name)}</b> · {_chain(first)} {_safe(first.site_name)}",
             (
                 "취소표 또는 좌석 재고 조정일 수 있습니다."
                 if increasing

@@ -26,8 +26,14 @@ from moviemax.console_store import (
     ConsoleStore,
     StaleVersionError,
 )
+from moviemax.megabox import (
+    MEGABOX_COMPANY_CODE,
+    MegaboxClient,
+    MegaboxError,
+)
 from moviemax.polling import MAX_POLL_JITTER_SECONDS, MIN_POLL_INTERVAL_SECONDS
 from moviemax.telegram import TelegramClient, TelegramError
+from moviemax.watchdog import WorkerWatchdog
 from moviemax.web_push import WebPushClient, WebPushError
 
 _ASSETS = Path(__file__).parent / "web_assets"
@@ -61,12 +67,13 @@ def _display_name(value: str, label: str) -> str:
 
 
 class TargetCreate(StrictModel):
+    chain: Literal["cgv", "megabox"] = "cgv"
     site_no: str
     site_name: str
     movie_no: str
     movie_name: str
-    format_code: str
-    format_name: str
+    format_code: str = ""
+    format_name: str = ""
     poll_interval_seconds: int | None = Field(
         default=None,
         ge=MIN_POLL_INTERVAL_SECONDS,
@@ -87,20 +94,30 @@ class TargetCreate(StrictModel):
     def validate_site_no(cls, value: str) -> str:
         return _identifier(value, "극장 번호")
 
-    @field_validator("movie_no", "format_code")
+    @field_validator("movie_no")
     @classmethod
     def validate_movie_no(cls, value: str) -> str:
-        return _identifier(value, "영화 또는 포맷 번호")
+        return _identifier(value, "영화 번호")
+
+    @field_validator("format_code")
+    @classmethod
+    def validate_format_code(cls, value: str) -> str:
+        return _identifier(value, "포맷 번호") if value.strip() else ""
 
     @field_validator("site_name")
     @classmethod
     def validate_site_name(cls, value: str) -> str:
         return _display_name(value, "극장 이름")
 
-    @field_validator("movie_name", "format_name")
+    @field_validator("movie_name")
     @classmethod
     def validate_movie_name(cls, value: str) -> str:
-        return _display_name(value, "영화 또는 포맷 이름")
+        return _display_name(value, "영화 이름")
+
+    @field_validator("format_name")
+    @classmethod
+    def validate_format_name(cls, value: str) -> str:
+        return _display_name(value, "포맷 이름") if value.strip() else ""
 
     @field_validator("telegram_chat_id")
     @classmethod
@@ -112,6 +129,8 @@ class TargetCreate(StrictModel):
     def require_telegram_user(self) -> TargetCreate:
         if self.telegram_enabled and not self.telegram_chat_id:
             raise ValueError("Telegram을 사용하려면 수신자를 선택하세요")
+        if self.chain == "cgv" and not (self.format_code and self.format_name):
+            raise ValueError("CGV 대상은 상영 포맷을 선택하세요")
         return self
 
 
@@ -326,6 +345,7 @@ def create_app(
     *,
     store: ConsoleStore | None = None,
     catalog_client: CgvClient | None = None,
+    megabox_client: MegaboxClient | None = None,
 ) -> FastAPI:
     configured = settings or ConsoleSettings.from_env()
     base_settings = configured.base_cgv_settings
@@ -346,6 +366,7 @@ def create_app(
             poll_jitter_seconds=base_settings.poll_jitter_seconds,
         )
     cgv = catalog_client or CgvClient(base_settings)
+    megabox = megabox_client or MegaboxClient(base_settings)
 
     app = FastAPI(
         title="MovieMax Console",
@@ -356,6 +377,7 @@ def create_app(
     app.state.console_settings = configured
     app.state.store = database
     app.state.catalog_client = cgv
+    app.state.megabox_client = megabox
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=list(configured.allowed_hosts)
     )
@@ -426,6 +448,13 @@ def create_app(
     async def cgv_error_handler(_request: Request, exc: CgvError) -> Any:
         return JSONResponse(
             {"detail": f"CGV 조회 실패: {exc}"},
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    @app.exception_handler(MegaboxError)
+    async def megabox_error_handler(_request: Request, exc: MegaboxError) -> Any:
+        return JSONResponse(
+            {"detail": f"메가박스 조회 실패: {exc}"},
             status_code=status.HTTP_502_BAD_GATEWAY,
         )
 
@@ -532,17 +561,48 @@ def create_app(
             ]
         }
 
+    @app.get("/api/v1/megabox/sites")
+    def megabox_sites() -> dict[str, Any]:
+        return {
+            "regions": [
+                {
+                    "code": region["region_code"],
+                    "name": region["region_name"],
+                    "sites": [
+                        {
+                            "site_no": site["site_no"],
+                            "site_name": site["site_name"],
+                            "status": site["operation_status"],
+                        }
+                        for site in region["sites"]
+                    ],
+                }
+                for region in megabox.get_regions_and_sites()
+            ]
+        }
+
+    @app.get("/api/v1/megabox/sites/{site_no}/movies")
+    def megabox_movies(site_no: str) -> dict[str, Any]:
+        try:
+            validated = _identifier(site_no, "극장 번호")
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+        return {"movies": megabox.get_site_movies(validated)}
+
     @app.post("/api/v1/targets", status_code=status.HTTP_201_CREATED)
     def create_target(payload: TargetCreate) -> dict[str, Any]:
+        is_megabox_target = payload.chain == "megabox"
         try:
             target = database.create_target(
-                company_code="A420",
+                company_code=MEGABOX_COMPANY_CODE if is_megabox_target else "A420",
                 site_no=payload.site_no,
                 site_name=payload.site_name,
                 movie_no=payload.movie_no,
                 movie_name=payload.movie_name,
                 format_code=payload.format_code,
-                format_keyword=payload.format_name,
+                format_keyword=(
+                    "전체 상영관" if is_megabox_target else payload.format_name
+                ),
                 screen_grade_code="",
                 enabled=True,
                 notify_new=True,
@@ -824,7 +884,10 @@ def create_app(
             or not hostname
             or parsed.username is not None
             or parsed.password is not None
-            or not (hostname == "cgv.co.kr" or hostname.endswith(".cgv.co.kr"))
+            or not any(
+                hostname == domain or hostname.endswith(f".{domain}")
+                for domain in ("cgv.co.kr", "megabox.co.kr")
+            )
         ):
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
@@ -860,8 +923,13 @@ def create_app(
 
 
 def run_console_web(settings: ConsoleSettings) -> None:
+    app = create_app(settings)
+    WorkerWatchdog(
+        app.state.store,
+        timeout=settings.base_cgv_settings.request_timeout_seconds,
+    ).start()
     uvicorn.run(
-        create_app(settings),
+        app,
         host=settings.web_host,
         port=settings.web_port,
         access_log=False,
