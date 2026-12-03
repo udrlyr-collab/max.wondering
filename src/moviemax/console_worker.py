@@ -80,6 +80,7 @@ class ConsoleWorker:
             return MegaboxClient(self.base_settings).fetch_movie(
                 str(target["site_no"]),
                 str(target["movie_no"]),
+                str(target["format_code"] or ""),
             )
         client = self._client_for_target(target)
         movie_no = str(target["movie_no"])
@@ -134,7 +135,11 @@ class ConsoleWorker:
             int(target["id"]): [
                 screening
                 for rows in rows_by_date.values()
-                for screening in client.parse_movie_rows(str(target["movie_no"]), rows)
+                for screening in client.parse_movie_rows(
+                    str(target["movie_no"]),
+                    rows,
+                    str(target["format_code"] or ""),
+                )
             ]
             for target in targets
         }

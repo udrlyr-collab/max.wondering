@@ -26,6 +26,7 @@ const state = {
   catalog: null,
   catalogMovies: [],
   targetChain: "cgv",
+  screenFilter: "",
   megabox: { regions: null, movies: [] },
   filter: "all",
   refreshing: false,
@@ -602,7 +603,7 @@ function renderDashboard() {
   const formatName = targetFormatLabel(target);
   byId("targetKicker").textContent = `${chainLabel(target)} ${target.site_name} · ${formatName}`;
   byId("targetTitle").textContent = target.movie_name;
-  byId("scheduleTitle").textContent = `${formatName} 상영 회차`;
+  byId("scheduleTitle").textContent = isMegaboxTarget(target) && !target.format_code ? "상영관별 회차" : `${formatName} 상영 회차`;
   const pollJitter = Number(target.poll_jitter_seconds ?? 0);
   byId("targetMeta").textContent = `극장 ${target.site_no} · 영화 ${target.movie_no} · 기본 ${target.poll_interval_seconds}초 + 무작위 최대 ${pollJitter}초`;
   byId("targetEnabled").checked = Boolean(target.enabled);
@@ -634,7 +635,9 @@ function renderSchedule() {
   const status = byId("scheduleStatus");
   if (!target) return;
 
+  renderScreenFilter();
   let rows = [...state.screenings];
+  if (state.screenFilter) rows = rows.filter((item) => item.screen_name === state.screenFilter);
   if (state.filter === "tracked") rows = rows.filter((item) => item.watched);
   if (state.filter === "available") rows = rows.filter((item) => item.control_yn !== "Y" && item.free_seats > 0);
   const statusText = target.last_error
@@ -691,7 +694,7 @@ function renderScreening(item, motionClass = "") {
   return `
     <article class="screening-row ${item.watched ? "is-tracked" : ""} ${motionClass}" aria-label="${escapeHtml(rowLabel)}">
       <div class="screening-time"><strong>${escapeHtml(displayTime(item.start_time))}</strong><small>${escapeHtml(displayTime(item.end_time))}</small></div>
-      <div class="screening-info"><strong>${escapeHtml(item.screen_name)}</strong><small>${escapeHtml(item.format_name)} · ${escapeHtml(item.sequence)}회차</small></div>
+      <div class="screening-info"><strong>${escapeHtml(item.screen_name)}</strong><small>${escapeHtml(item.format_name)}${screeningSequenceLabel(item) ? ` · ${escapeHtml(screeningSequenceLabel(item))}` : ""}</small></div>
       <div class="seat-block">
         <strong class="${seatsClass}">${escapeHtml(seatLabel)} <small>/ ${totalSeats}석</small></strong>
         <progress max="${progressMax}" value="${freeSeats}" aria-label="잔여 ${freeSeats}석, 전체 ${totalSeats}석"></progress>
@@ -804,6 +807,23 @@ function activityEntries(item) {
   return [];
 }
 
+function renderScreenFilter() {
+  const names = [...new Set(state.screenings.map((item) => item.screen_name).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
+  if (state.screenFilter && !names.includes(state.screenFilter)) state.screenFilter = "";
+  const field = byId("screenFilterField");
+  field.hidden = names.length < 2;
+  if (field.hidden) return;
+  const select = byId("screenFilter");
+  const options = [`<option value="">전체 상영관 · ${state.screenings.length}회차</option>`]
+    .concat(names.map((name) => {
+      const count = state.screenings.filter((item) => item.screen_name === name).length;
+      return `<option value="${escapeHtml(name)}">${escapeHtml(name)} · ${count}회차</option>`;
+    }))
+    .join("");
+  if (select.innerHTML !== options) select.innerHTML = options;
+  select.value = state.screenFilter;
+}
+
 function activityTimestamp(item) {
   return item.observed_at || item.created_at || item.notification?.created_at || "";
 }
@@ -812,11 +832,16 @@ function activityBookingUrl(item, screening = {}) {
   return item.booking_url || screening.booking_url || "";
 }
 
+function screeningSequenceLabel(screening = {}) {
+  if (!screening.sequence || isMegaboxTarget(screening)) return "";
+  return `${screening.sequence}회차`;
+}
+
 function activitySessionText(screening = {}) {
-  const sequence = screening.sequence ? `${screening.sequence}회차` : "회차 미확인";
   const date = screening.screening_date ? displayDate(screening.screening_date) : "일자 미확인";
   const time = screening.start_time ? displayTime(screening.start_time) : "시간 미확인";
-  return `${sequence} · ${date} ${time}`;
+  const sequence = screeningSequenceLabel(screening) || (isMegaboxTarget(screening) ? "" : "회차 미확인");
+  return sequence ? `${sequence} · ${date} ${time}` : `${date} ${time}`;
 }
 
 function activityHallText(screening = {}) {
@@ -2107,6 +2132,7 @@ async function loadScreenings(targetId, { fallbackMarker = null } = {}) {
 }
 
 async function selectTarget(id) {
+  if (id !== state.selectedTargetId) state.screenFilter = "";
   const marker = focusMarker();
   if (state.selectedTargetId !== id) {
     state.pollSettingsDirtyTargetId = null;
@@ -2508,13 +2534,15 @@ function loadFormats(movieNo) {
 function setTargetChain(chain) {
   state.targetChain = chain === "megabox" ? "megabox" : "cgv";
   const megabox = state.targetChain === "megabox";
-  for (const input of document.querySelectorAll('input[name="targetChain"]')) {
-    input.checked = input.value === state.targetChain;
+  for (const button of document.querySelectorAll("[data-chain]")) {
+    const active = button.dataset.chain === state.targetChain;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
   }
   byId("cgvFields").hidden = megabox;
   byId("megaboxFields").hidden = !megabox;
   for (const id of ["siteSelect", "movieSelect", "formatSelect"]) byId(id).required = !megabox;
-  for (const id of ["megaboxRegionSelect", "megaboxSiteSelect", "megaboxMovieSelect"]) byId(id).required = megabox;
+  for (const id of ["megaboxRegionSelect", "megaboxSiteSelect", "megaboxMovieSelect", "megaboxFormatSelect"]) byId(id).required = megabox;
   updateSelectionPreview();
 }
 
@@ -2550,6 +2578,7 @@ async function loadMegaboxRegions() {
 function loadMegaboxSites(regionCode) {
   state.megabox.movies = [];
   resetSelect("megaboxMovieSelect", "먼저 지점을 선택하세요");
+  resetSelect("megaboxFormatSelect", "먼저 영화를 선택하세요");
   const region = (state.megabox.regions || []).find((item) => String(item.code) === regionCode);
   if (!region) {
     resetSelect("megaboxSiteSelect", "먼저 지역을 선택하세요");
@@ -2567,8 +2596,12 @@ function loadMegaboxSites(regionCode) {
 
 async function loadMegaboxMovies(siteNo) {
   state.megabox.movies = [];
-  resetSelect("megaboxMovieSelect", siteNo ? "모든 날짜의 시간표 조회 중…" : "먼저 지점을 선택하세요");
+  resetSelect("megaboxMovieSelect", siteNo ? "시간표 조회 중…" : "먼저 지점을 선택하세요");
+  resetSelect("megaboxFormatSelect", "먼저 영화를 선택하세요");
   updateSelectionPreview();
+  if (siteNo) {
+    byId("selectionPreview").innerHTML = '<span aria-hidden="true">◌</span><p>예매 가능한 모든 날짜의 시간표를 모으고 있습니다. 몇 초 걸릴 수 있습니다.</p>';
+  }
   if (!siteNo) return;
   const movieSelect = byId("megaboxMovieSelect");
   try {
@@ -2587,12 +2620,37 @@ async function loadMegaboxMovies(siteNo) {
   updateSelectionPreview();
 }
 
+function selectedMegaboxMovie() {
+  const value = byId("megaboxMovieSelect").value;
+  return value === "" ? null : state.megabox.movies[Number(value)] || null;
+}
+
+function loadMegaboxFormats() {
+  const movie = selectedMegaboxMovie();
+  if (!movie) {
+    resetSelect("megaboxFormatSelect", "먼저 영화를 선택하세요");
+    updateSelectionPreview();
+    return;
+  }
+  const formats = Array.isArray(movie.formats) ? movie.formats : [];
+  const formatSelect = byId("megaboxFormatSelect");
+  formatSelect.innerHTML = '<option value="">상영 포맷을 선택하세요</option>'
+    + `<option value="all">전체 포맷 · ${escapeHtml(movie.screening_count)}회차</option>`
+    + formats.map((format, index) => `<option value="${index}">${escapeHtml(format.format_name)} · ${escapeHtml((format.dates || []).length)}일 · ${escapeHtml(format.screening_count)}회차</option>`).join("");
+  formatSelect.disabled = false;
+  // A movie shown in a single format needs no extra decision.
+  if (formats.length === 1) formatSelect.value = "0";
+  updateSelectionPreview();
+}
+
 function megaboxSelection() {
   const siteOption = byId("megaboxSiteSelect").selectedOptions[0];
-  const value = byId("megaboxMovieSelect").value;
-  if (!siteOption?.value || value === "") return null;
-  const movie = state.megabox.movies[Number(value)];
-  return movie ? { siteOption, megaboxMovie: movie } : null;
+  const movie = selectedMegaboxMovie();
+  const formatValue = byId("megaboxFormatSelect").value;
+  if (!siteOption?.value || !movie || formatValue === "") return null;
+  const format = formatValue === "all" ? null : (movie.formats || [])[Number(formatValue)];
+  if (formatValue !== "all" && !format) return null;
+  return { siteOption, megaboxMovie: movie, megaboxFormat: format };
 }
 
 function targetSelection() {
@@ -2610,14 +2668,17 @@ function updateSelectionPreview() {
   if (state.targetChain === "megabox") {
     const movie = selection?.megaboxMovie;
     if (!movie) {
-      byId("selectionPreview").innerHTML = '<span aria-hidden="true">◌</span><p>지점과 영화를 고르면 모든 상영관·회차가 목록에 나타납니다. 추적할 회차의 조회를 켜세요.</p>';
+      byId("selectionPreview").innerHTML = '<span aria-hidden="true">◌</span><p>지점·영화·상영 포맷을 고르면 해당 포맷의 모든 날짜·상영관·회차를 가져옵니다. 감시를 시작한 뒤 회차 목록에서 추적할 회차의 증가 알림을 켜세요.</p>';
       return;
     }
-    const screens = (movie.screen_names || []).slice(0, 3);
+    const scope = selection.megaboxFormat || movie;
+    const formatName = selection.megaboxFormat ? selection.megaboxFormat.format_name : "전체 포맷";
+    const screenNames = scope.screen_names || [];
+    const screens = screenNames.slice(0, 3);
     const screenSummary = screens.length
-      ? `${screens.join(", ")}${movie.screen_names.length > screens.length ? ` 외 ${movie.screen_names.length - screens.length}개` : ""}`
+      ? `${screens.join(", ")}${screenNames.length > screens.length ? ` 외 ${screenNames.length - screens.length}개` : ""}`
       : "상영관 정보 미확인";
-    byId("selectionPreview").innerHTML = `<span aria-hidden="true">◎</span><p><strong>메가박스 ${escapeHtml(selection.siteOption.dataset.siteName)}</strong><br>${escapeHtml(movie.movie_name)} · ${escapeHtml((movie.dates || []).length)}일 · ${escapeHtml(movie.screening_count)}회차<br>${escapeHtml(screenSummary)}</p>`;
+    byId("selectionPreview").innerHTML = `<span aria-hidden="true">◎</span><p><strong>메가박스 ${escapeHtml(selection.siteOption.dataset.siteName)}</strong><br>${escapeHtml(movie.movie_name)} · ${escapeHtml(formatName)}<br>${escapeHtml((scope.dates || []).length)}일 · ${escapeHtml(scope.screening_count)}회차 · ${escapeHtml(screenSummary)}</p>`;
     return;
   }
   if (!selection) {
@@ -2658,6 +2719,10 @@ async function createTarget(event) {
           site_name: selection.siteOption.dataset.siteName,
           movie_no: String(selection.megaboxMovie.movie_no),
           movie_name: String(selection.megaboxMovie.movie_name),
+          ...(selection.megaboxFormat ? {
+            format_code: String(selection.megaboxFormat.format_code),
+            format_name: String(selection.megaboxFormat.format_name),
+          } : {}),
         } : {
           site_no: selection.siteOption.value,
           site_name: selection.siteOption.dataset.siteName,
@@ -2674,8 +2739,10 @@ async function createTarget(event) {
     });
     byId("targetDialog").close();
     state.selectedTargetId = result.target.id;
+    state.screenFilter = "";
     await loadBootstrap();
     await refreshCurrent();
+    showToast("감시를 시작했습니다. 회차 목록에서 추적할 회차의 증가 알림을 켜세요.");
   } finally {
     createButton.setAttribute("aria-busy", "false");
     createButton.disabled = !targetSelection();
@@ -3006,12 +3073,17 @@ byId("refreshTargetTelegramUsers").addEventListener("click", () => refreshTarget
 byId("siteSelect").addEventListener("change", (event) => loadMovies(event.target.value).catch(reportError));
 byId("movieSelect").addEventListener("change", (event) => loadFormats(event.target.value));
 byId("formatSelect").addEventListener("change", updateSelectionPreview);
-for (const input of document.querySelectorAll('input[name="targetChain"]')) {
-  input.addEventListener("change", (event) => changeTargetChain(event.target.value).catch(reportError));
+for (const button of document.querySelectorAll("[data-chain]")) {
+  button.addEventListener("click", () => changeTargetChain(button.dataset.chain).catch(reportError));
 }
+byId("screenFilter").addEventListener("change", (event) => {
+  state.screenFilter = event.target.value;
+  renderSchedule();
+});
 byId("megaboxRegionSelect").addEventListener("change", (event) => loadMegaboxSites(event.target.value));
 byId("megaboxSiteSelect").addEventListener("change", (event) => loadMegaboxMovies(event.target.value).catch(reportError));
-byId("megaboxMovieSelect").addEventListener("change", updateSelectionPreview);
+byId("megaboxMovieSelect").addEventListener("change", loadMegaboxFormats);
+byId("megaboxFormatSelect").addEventListener("change", updateSelectionPreview);
 byId("targetForm").addEventListener("submit", (event) => createTarget(event).catch(reportError));
 byId("createTelegramEnabled").addEventListener("change", () => {
   renderCreateTelegramSettings();

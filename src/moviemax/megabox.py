@@ -76,9 +76,9 @@ def movie_title(row: Mapping[str, Any]) -> str:
     return _text(row.get("rpstMovieNm")) or _text(row.get("movieNm"))
 
 
-def booking_url(site_no: str, play_date: str) -> str:
-    query = urlencode({"brchNo": site_no, "playDe": play_date})
-    return f"{MEGABOX_BASE_URL}/booking/theater?{query}"
+def booking_url(play_schedule_no: str) -> str:
+    """Open the seat map of one screening, as the timetable's own link does."""
+    return f"{MEGABOX_BASE_URL}/booking/seat?{urlencode({'playSchdlNo': play_schedule_no})}"
 
 
 class MegaboxClient:
@@ -228,18 +228,21 @@ class MegaboxClient:
             total_seats=_non_negative_int(row.get("totSeatCnt"), "totSeatCnt"),
             free_seats=_non_negative_int(row.get("restSeatCnt"), "restSeatCnt"),
             control_yn="N" if bookable == "Y" else "Y",
-            booking_url=booking_url(site_no, play_date),
+            booking_url=booking_url(_required(row, "playSchdlNo", context)),
         )
 
     def parse_movie_rows(
         self,
         movie_no: str,
         rows: Sequence[Mapping[str, Any]],
+        format_code: str = "",
     ) -> list[Screening]:
+        """Parse one movie's rows, optionally limited to one ``playKindCd``."""
         screenings = [
             self.parse_screening(row, index=index)
             for index, row in enumerate(rows)
             if movie_key(row) == movie_no
+            and (not format_code or _text(row.get("playKindCd")) == format_code)
         ]
         return sorted(
             screenings,
@@ -261,26 +264,56 @@ class MegaboxClient:
                         "screen_names": set(),
                         "dates": set(),
                         "screening_count": 0,
+                        "formats": {},
                     },
                 )
-                entry["screen_names"].add(_text(row.get("theabExpoNm")) or "상영관")
-                entry["dates"].add(play_date)
-                entry["screening_count"] += 1
+                screen_name = _text(row.get("theabExpoNm")) or "상영관"
+                format_code = _required(row, "playKindCd", context)
+                format_entry = entry["formats"].setdefault(
+                    format_code,
+                    {
+                        "format_code": format_code,
+                        "format_name": _required(row, "playKindNm", context),
+                        "screen_names": set(),
+                        "dates": set(),
+                        "screening_count": 0,
+                    },
+                )
+                for bucket in (entry, format_entry):
+                    bucket["screen_names"].add(screen_name)
+                    bucket["dates"].add(play_date)
+                    bucket["screening_count"] += 1
         return sorted(
             (
                 {
                     **entry,
                     "screen_names": sorted(entry["screen_names"]),
                     "dates": sorted(entry["dates"]),
+                    "formats": sorted(
+                        (
+                            {
+                                **item,
+                                "screen_names": sorted(item["screen_names"]),
+                                "dates": sorted(item["dates"]),
+                            }
+                            for item in entry["formats"].values()
+                        ),
+                        key=lambda item: (-item["screening_count"], item["format_name"]),
+                    ),
                 }
                 for entry in movies.values()
             ),
             key=lambda item: (item["movie_name"], item["movie_no"]),
         )
 
-    def fetch_movie(self, site_no: str, movie_no: str) -> list[Screening]:
+    def fetch_movie(
+        self,
+        site_no: str,
+        movie_no: str,
+        format_code: str = "",
+    ) -> list[Screening]:
         return [
             screening
             for rows in self.get_site_rows_by_date(site_no).values()
-            for screening in self.parse_movie_rows(movie_no, rows)
+            for screening in self.parse_movie_rows(movie_no, rows, format_code)
         ]

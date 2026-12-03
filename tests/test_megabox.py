@@ -121,7 +121,9 @@ def test_screenings_parse_seats_times_and_booking_state() -> None:
     assert (dolby.free_seats, dolby.total_seats) == (3, 318)
     assert dolby.end_time == "1240"
     assert dolby.is_sale_open
-    assert dolby.booking_url.startswith("https://m.megabox.co.kr/booking/theater?")
+    assert dolby.booking_url == (
+        "https://m.megabox.co.kr/booking/seat?playSchdlNo=2612161581041"
+    )
 
 
 def test_invalid_responses_raise_megabox_errors() -> None:
@@ -170,7 +172,7 @@ def test_console_creates_megabox_branch_movie_targets(console_context) -> None: 
         assert created.status_code == 201
         target = created.json()["target"]
         assert target["company_code"] == "MEGABOX"
-        assert target["format_keyword"] == "전체 상영관"
+        assert target["format_keyword"] == "전체 포맷"
         assert target["auto_track_new"] is False
 
         missing_format = client.post(
@@ -296,3 +298,20 @@ def test_worker_shares_branch_requests_across_megabox_targets(
     assert len(result[targets[0]["id"]]) == 4
     assert [item.start_time for item in result[targets[1]["id"]]] == ["0700"]
     assert len(session.bodies) == 2
+
+
+def test_movies_expose_formats_and_targets_can_filter_one_format() -> None:
+    client = megabox_client()
+    avengers = next(
+        movie for movie in client.get_site_movies("1581") if movie["movie_no"] == "26078700"
+    )
+
+    formats = {item["format_code"]: item for item in avengers["formats"]}
+    assert formats["MK56"]["format_name"] == "2D Infinity Vision DVA(자막)"
+    assert formats["MK56"]["screen_names"] == ["DOLBY VISION+ATMOS"]
+    assert formats["MK56"]["screening_count"] == 3
+    assert formats["MK01"]["screen_names"] == ["3관 [Laser]"]
+
+    dolby_only = client.fetch_movie("1581", "26078700", "MK56")
+    assert [item.start_time for item in dolby_only] == ["1000", "1300", "2500"]
+    assert {item.screen_name for item in dolby_only} == {"DOLBY VISION+ATMOS"}

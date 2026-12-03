@@ -2946,37 +2946,44 @@ code {
 
 .chain-switch {
   display: inline-flex;
-  gap: 4px;
-  margin-bottom: 12px;
-  padding: 3px;
+  margin-bottom: 14px;
+}
+
+.chain-switch .filter-button {
+  min-width: 88px;
+  font-size: 12px;
+}
+
+.schedule-heading .screen-filter {
+  display: flex;
+  margin-left: auto;
+}
+
+.schedule-heading .screen-filter[hidden] {
+  display: none;
+}
+
+.screen-filter select {
+  height: var(--control-height, 32px);
+  min-width: 160px;
+  max-width: 240px;
+  padding: 0 28px 0 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-subtle);
+  border-radius: 0;
+  background-color: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
 }
 
-.chain-switch label {
-  position: relative;
-  padding: 6px 14px;
-  border-radius: 999px;
-  color: var(--muted-strong);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
+@media (max-width: 760px) {
+  .schedule-heading .screen-filter {
+    margin-left: 0;
+  }
 
-.chain-switch input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.chain-switch label:has(input:checked) {
-  background: var(--surface);
-  color: var(--ink-strong);
-  box-shadow: 0 1px 2px rgb(16 25 35 / 12%);
-}
-
-.chain-switch label:has(input:focus-visible) {
-  outline: 2px solid var(--ink-strong);
-  outline-offset: 2px;
+  .screen-filter select {
+    width: 100%;
+    max-width: none;
+  }
 }

@@ -10,23 +10,23 @@
     <title>max.wondering — CGV·메가박스 상영 감지 콘솔</title>
     <meta name="description" content="CGV·메가박스 상영 회차와 잔여석을 추적하는 개인 관리 콘솔">
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-    <link rel="stylesheet" href="/assets/styles.css?v=20261203-1">
-    <link rel="stylesheet" href="/assets/refined.css?v=20261203-1">
-    <script src="/assets/app.js?v=20261203-1" defer></script>
+    <link rel="stylesheet" href="/assets/styles.css?v=20261203-2">
+    <link rel="stylesheet" href="/assets/refined.css?v=20261203-2">
+    <script src="/assets/app.js?v=20261203-2" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#mainContent">본문으로 바로가기</a>
 
     <main id="mainContent">
       <section class="view-panel" id="overviewView" aria-labelledby="overviewTitle">
-        <h1 class="visually-hidden" id="overviewTitle">CGV 상영 감지 현황</h1>
+        <h1 class="visually-hidden" id="overviewTitle">상영 감지 현황</h1>
         <div class="workspace">
           <aside class="target-rail" aria-label="감시 대상">
-            <div class="product-brand" aria-label="max.wondering CGV 상영 감지 콘솔">
+            <div class="product-brand" aria-label="max.wondering 상영 감지 콘솔">
               <span class="product-mark" aria-hidden="true">M</span>
               <span class="product-brand-copy">
                 <strong>max.wondering</strong>
-                <small>CGV watch console</small>
+                <small>Cinema watch console</small>
               </span>
             </div>
             <div class="section-heading target-heading">
@@ -36,7 +36,7 @@
             <div class="target-list" id="targetList"></div>
             <div class="rail-footer" aria-hidden="true">
               <span>Live monitoring</span>
-              <small>CGV schedule · Telegram alert</small>
+              <small>CGV · Megabox · Telegram alert</small>
             </div>
           </aside>
 
@@ -213,6 +213,10 @@
                     <h2 id="scheduleTitle">상영 회차</h2>
                     <div class="schedule-status" id="scheduleStatus" role="status" aria-live="polite" aria-atomic="true"></div>
                   </div>
+                  <label class="screen-filter" id="screenFilterField" hidden>
+                    <span class="visually-hidden">상영관</span>
+                    <select id="screenFilter" aria-label="상영관 필터"></select>
+                  </label>
                   <div class="filter-group" role="group" aria-label="상영 회차 필터">
                     <button class="filter-button is-active" data-filter="all" type="button" aria-pressed="true">전체</button>
                     <button class="filter-button" data-filter="tracked" type="button" aria-pressed="false">알림 설정</button>
@@ -232,7 +236,7 @@
             <span class="product-mark" aria-hidden="true">M</span>
             <span class="activity-page-brand-copy">
               <strong>max.wondering</strong>
-              <small>CGV watch console</small>
+              <small>Cinema watch console</small>
             </span>
           </a>
           <div class="activity-page-title">
@@ -304,9 +308,9 @@
           </div>
           <button class="icon-button dialog-close" type="button" aria-label="닫기">×</button>
         </div>
-        <div class="chain-switch" role="radiogroup" aria-label="영화관 체인">
-          <label><input type="radio" name="targetChain" value="cgv" checked> CGV</label>
-          <label><input type="radio" name="targetChain" value="megabox"> 메가박스</label>
+        <div class="filter-group chain-switch" role="group" aria-label="영화관 체인">
+          <button class="filter-button is-active" data-chain="cgv" type="button" aria-pressed="true">CGV</button>
+          <button class="filter-button" data-chain="megabox" type="button" aria-pressed="false">메가박스</button>
         </div>
         <div class="form-grid" id="cgvFields">
           <label>
@@ -345,6 +349,12 @@
             <span>상영 영화</span>
             <select id="megaboxMovieSelect" disabled>
               <option value="">먼저 지점을 선택하세요</option>
+            </select>
+          </label>
+          <label class="target-format-field">
+            <span>상영 포맷</span>
+            <select id="megaboxFormatSelect" disabled>
+              <option value="">먼저 영화를 선택하세요</option>
             </select>
           </label>
         </div>

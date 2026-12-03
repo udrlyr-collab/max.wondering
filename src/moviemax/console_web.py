@@ -601,7 +601,9 @@ def create_app(
                 movie_name=payload.movie_name,
                 format_code=payload.format_code,
                 format_keyword=(
-                    "전체 상영관" if is_megabox_target else payload.format_name
+                    payload.format_name or "전체 포맷"
+                    if is_megabox_target
+                    else payload.format_name
                 ),
                 screen_grade_code="",
                 enabled=True,
