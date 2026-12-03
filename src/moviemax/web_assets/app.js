@@ -718,7 +718,7 @@ function renderScreening(item, motionClass = "") {
       </div>
       <div class="screening-actions">
         <button class="watch-button ${item.watched ? "is-on" : ""}" data-watch-id="${item.id}" data-watch-enabled="${item.watched ? "false" : "true"}" type="button" aria-pressed="${Boolean(item.watched)}" aria-label="${escapeHtml(displayDate(item.screening_date))} ${escapeHtml(displayTime(item.start_time))} 잔여석 증가 알림 ${item.watched ? "끄기" : "켜기"}">${item.watched ? "알림 끄기" : "증가 알림"}</button>
-        ${isMegaboxTarget(item) ? `<button class="watch-button seat-pick-button ${preference ? "is-on" : ""}" data-seat-pick-id="${item.id}" type="button" aria-label="${escapeHtml(displayDate(item.screening_date))} ${escapeHtml(displayTime(item.start_time))} 좌석 지정">${preference ? `좌석 ${preference.seats.length}개` : "좌석 지정"}</button>` : ""}
+        ${item.sequence ? `<button class="watch-button seat-pick-button ${preference ? "is-on" : ""}" data-seat-pick-id="${item.id}" type="button" aria-label="${escapeHtml(displayDate(item.screening_date))} ${escapeHtml(displayTime(item.start_time))} 좌석 지정">${preference ? `좌석 ${preference.seats.length}개` : "좌석 지정"}</button>` : ""}
         ${bookingButton(item.booking_url, "예매")}
       </div>
       ${renderScreeningHistory(item)}
@@ -2510,6 +2510,7 @@ async function openSeatDialog(screeningId) {
     : "원하는 좌석을 누르거나 끌어서 고르세요.";
   byId("seatMinConsecutive").value = String(item?.seat_preference?.min_consecutive || 1);
   byId("seatTicketCount").value = String(item?.seat_preference?.ticket_count || 1);
+  byId("seatTicketField").hidden = !isMegaboxTarget(item);
   byId("clearSeatPreference").dataset.hasPreference = item?.seat_preference ? "1" : "";
   byId("seatMap").style.gridTemplateColumns = "";
   byId("seatMap").innerHTML = '<p class="seat-map-status">좌석 배치를 불러오는 중…</p>';

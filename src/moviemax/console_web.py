@@ -6,6 +6,7 @@ import ipaddress
 import json
 import mimetypes
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -31,10 +32,9 @@ from moviemax.megabox import (
     MEGABOX_COMPANY_CODE,
     MegaboxClient,
     MegaboxError,
-    is_megabox,
-    preferred_free_seats,
 )
 from moviemax.polling import MAX_POLL_JITTER_SECONDS, MIN_POLL_INTERVAL_SECONDS
+from moviemax.seats import fetch_seat_map, preferred_free_seats
 from moviemax.telegram import TelegramClient, TelegramError
 from moviemax.watchdog import WorkerWatchdog
 from moviemax.web_push import WebPushClient, WebPushError
@@ -714,24 +714,24 @@ def create_app(
             ) from exc
         return {"watch": watch}
 
-    def _megabox_screening(screening_id: int) -> dict[str, Any]:
+    def _seat_screening(screening_id: int) -> dict[str, Any]:
         record = database.get_screening(screening_id)
         if record is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "회차를 찾을 수 없습니다")
-        if not is_megabox(record["company_code"]):
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "좌석 지정은 메가박스 회차에서만 사용할 수 있습니다",
-            )
         return record
+
+    def _seat_map(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+        screening = {**record["screening"], "company_code": record["company_code"]}
+        return fetch_seat_map(base_settings, screening, megabox=megabox, cgv=cgv)[
+            "seats"
+        ]
 
     @app.get("/api/v1/screenings/{screening_id}/seat-map")
     def screening_seat_map(screening_id: int) -> dict[str, Any]:
-        record = _megabox_screening(screening_id)
-        seat_map = megabox.get_seat_map(str(record["screening"]["sequence"]))
+        record = _seat_screening(screening_id)
         return {
             "screening": record["screening"],
-            "seats": seat_map["seats"],
+            "seats": _seat_map(record),
             "preference": database.get_seat_preference(screening_id),
         }
 
@@ -740,13 +740,13 @@ def create_app(
         screening_id: int,
         payload: SeatPreferenceUpdate,
     ) -> dict[str, Any]:
-        record = _megabox_screening(screening_id)
+        record = _seat_screening(screening_id)
         if not payload.seat_ids:
             database.set_seat_preference(screening_id, [])
             return {"preference": None}
         # Resolve the ids against the live map so only real seats are stored,
         # and remember which are open now so only later openings alert.
-        seats = megabox.get_seat_map(str(record["screening"]["sequence"]))["seats"]
+        seats = _seat_map(record)
         by_id = {seat["id"]: seat for seat in seats}
         unknown = [seat_id for seat_id in payload.seat_ids if seat_id not in by_id]
         if unknown:

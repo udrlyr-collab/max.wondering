@@ -91,6 +91,19 @@ class CgvClient:
         )
 
     def _get_list(self, path: str, params: Mapping[str, str]) -> list[dict[str, Any]]:
+        data = self._get_data(path, params)
+        if data is None:
+            return []
+        if not isinstance(data, Sequence) or isinstance(data, (str, bytes, bytearray)):
+            raise CgvError("CGV response data is not a list")
+        rows: list[dict[str, Any]] = []
+        for index, item in enumerate(data):
+            if not isinstance(item, Mapping):
+                raise CgvError(f"CGV response data row {index} is not an object")
+            rows.append(dict(item))
+        return rows
+
+    def _get_data(self, path: str, params: Mapping[str, str]) -> Any:
         url = f"{self.settings.cgv_base_url}{path}"
         try:
             response = self.session.get(
@@ -121,17 +134,80 @@ class CgvClient:
         if status_code != 0:
             message = str(payload.get("statusMessage") or "unknown CGV error")
             raise CgvError(f"CGV API error: {message}")
-        data = payload.get("data")
-        if data is None:
-            return []
-        if not isinstance(data, Sequence) or isinstance(data, (str, bytes, bytearray)):
-            raise CgvError("CGV response data is not a list")
-        rows: list[dict[str, Any]] = []
-        for index, item in enumerate(data):
+        return payload.get("data")
+
+    def get_seat_map(
+        self,
+        site_no: str,
+        screening_date: str,
+        screen_no: str,
+        sequence: str,
+    ) -> dict[str, Any]:
+        """Return every seat of one screening with its position and status.
+
+        Seat cells use CGV's coordinate grid, which is scaled down by the
+        smallest seat size so one seat spans one cell.
+        """
+        data = self._get_data(
+            "/api/v1/booking/searchIfSeatData",
+            {
+                "coCd": self.settings.company_code,
+                "siteNo": _validated_site_no(site_no),
+                "scnYmd": _validated_date(screening_date, "scnYmd"),
+                "scnsNo": _required_string(screen_no, "scnsNo"),
+                "scnSseq": _required_string(sequence, "scnSseq"),
+            },
+        )
+        items = data.get("items") if isinstance(data, Mapping) else None
+        if not isinstance(items, Sequence) or not items:
+            raise CgvError("CGV seat map has no seat areas")
+        raw: list[dict[str, Any]] = []
+        sale_forms: dict[str, str] = {}
+        for item in items:
             if not isinstance(item, Mapping):
-                raise CgvError(f"CGV response data row {index} is not an object")
-            rows.append(dict(item))
-        return rows
+                raise CgvError("CGV seat area is not an object")
+            for form in item.get("salfrms") or []:
+                sale_forms[str(form.get("seatSalfrmCd"))] = str(form.get("seatSalfrmNm") or "")
+            raw.extend(dict(seat) for seat in item.get("seats") or [])
+        if not raw:
+            raise CgvError("CGV seat map has no seats")
+
+        def coordinate(seat: Mapping[str, Any], field: str) -> int:
+            return _non_negative_int(seat.get(field), field)
+
+        widths = [
+            coordinate(seat, "xcoordEndVal") - coordinate(seat, "xcoordStartVal")
+            for seat in raw
+        ]
+        heights = [
+            coordinate(seat, "ycoordEndVal") - coordinate(seat, "ycoordStartVal")
+            for seat in raw
+        ]
+        unit_x = min((value for value in widths if value > 0), default=1)
+        unit_y = min((value for value in heights if value > 0), default=1)
+        seats = []
+        for seat, width in zip(raw, widths, strict=True):
+            sale_form = str(seat.get("seatSalfrmCd") or "")
+            kind = str(seat.get("stkndCd") or "")
+            notes = []
+            if kind not in {"", "01"}:
+                notes.append(str(seat.get("stkndExpoNm") or seat.get("stkndNm") or ""))
+            if sale_form not in {"", "01"}:
+                notes.append(sale_forms.get(sale_form, "특수석"))
+            seats.append(
+                {
+                    "id": _required_string(seat.get("seatLocNo"), "seatLocNo"),
+                    "label": f"{seat.get('seatRowNm') or ''}{seat.get('seatNo') or ''}",
+                    "row": str(seat.get("seatRowNm") or ""),
+                    "x": coordinate(seat, "xcoordStartVal") // unit_x,
+                    "y": coordinate(seat, "ycoordStartVal") // unit_y,
+                    "width": max(1, round(width / unit_x)),
+                    "free": str(seat.get("seatSaleYn") or "").upper() == "Y",
+                    "special": sale_form not in {"", "01"},
+                    "note": " · ".join(note for note in notes if note),
+                }
+            )
+        return {"seats": seats}
 
     def resolve_movie_no(self) -> str:
         if self.settings.movie_no:

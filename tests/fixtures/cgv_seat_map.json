@@ -1,0 +1,132 @@
+{
+ "statusCode": 0,
+ "statusMessage": "ok",
+ "data": {
+  "resultCode": "0",
+  "items": [
+   {
+    "salfrms": [
+     {
+      "seatSalfrmCd": "04",
+      "seatSalfrmNm": "이동식"
+     },
+     {
+      "seatSalfrmCd": "03",
+      "seatSalfrmNm": "판매중지"
+     },
+     {
+      "seatSalfrmCd": "01",
+      "seatSalfrmNm": "일반"
+     }
+    ],
+    "seats": [
+     {
+      "stkndCd": "01",
+      "xcoordStartVal": "0001",
+      "stkndExpoNm": "일반석",
+      "stkndNm": "일반석",
+      "seatSalfrmCd": "01",
+      "ycoordStartVal": "0001",
+      "seatSaleYn": "Y",
+      "seatStusCd": "00",
+      "seatNo": "1",
+      "ycoordEndVal": "0003",
+      "xcoordEndVal": "0003",
+      "seatRowNm": "A",
+      "seatLocNo": "00100100010001"
+     },
+     {
+      "stkndCd": "01",
+      "xcoordStartVal": "0003",
+      "stkndExpoNm": "일반석",
+      "stkndNm": "일반석",
+      "seatSalfrmCd": "01",
+      "ycoordStartVal": "0001",
+      "seatSaleYn": "Y",
+      "seatStusCd": "00",
+      "seatNo": "2",
+      "ycoordEndVal": "0003",
+      "xcoordEndVal": "0005",
+      "seatRowNm": "A",
+      "seatLocNo": "00100100030001"
+     },
+     {
+      "stkndCd": "01",
+      "xcoordStartVal": "0005",
+      "stkndExpoNm": "일반석",
+      "stkndNm": "일반석",
+      "seatSalfrmCd": "01",
+      "ycoordStartVal": "0001",
+      "seatSaleYn": "Y",
+      "seatStusCd": "00",
+      "seatNo": "3",
+      "ycoordEndVal": "0003",
+      "xcoordEndVal": "0007",
+      "seatRowNm": "A",
+      "seatLocNo": "00100100050001"
+     },
+     {
+      "stkndCd": "01",
+      "xcoordStartVal": "0007",
+      "stkndExpoNm": "일반석",
+      "stkndNm": "일반석",
+      "seatSalfrmCd": "01",
+      "ycoordStartVal": "0001",
+      "seatSaleYn": "Y",
+      "seatStusCd": "00",
+      "seatNo": "4",
+      "ycoordEndVal": "0003",
+      "xcoordEndVal": "0009",
+      "seatRowNm": "A",
+      "seatLocNo": "00100100070001"
+     },
+     {
+      "stkndCd": "01",
+      "xcoordStartVal": "0011",
+      "stkndExpoNm": "일반석",
+      "stkndNm": "일반석",
+      "seatSalfrmCd": "01",
+      "ycoordStartVal": "0001",
+      "seatSaleYn": "Y",
+      "seatStusCd": "00",
+      "seatNo": "5",
+      "ycoordEndVal": "0003",
+      "xcoordEndVal": "0013",
+      "seatRowNm": "A",
+      "seatLocNo": "00100100110001"
+     },
+     {
+      "stkndCd": "01",
+      "xcoordStartVal": "0013",
+      "stkndExpoNm": "일반석",
+      "stkndNm": "일반석",
+      "seatSalfrmCd": "01",
+      "ycoordStartVal": "0001",
+      "seatSaleYn": "Y",
+      "seatStusCd": "00",
+      "seatNo": "6",
+      "ycoordEndVal": "0003",
+      "xcoordEndVal": "0015",
+      "seatRowNm": "A",
+      "seatLocNo": "00100100130001"
+     },
+     {
+      "stkndCd": "01",
+      "xcoordStartVal": "0005",
+      "stkndExpoNm": "일반석",
+      "stkndNm": "일반석",
+      "seatSalfrmCd": "04",
+      "ycoordStartVal": "0017",
+      "seatSaleYn": "Y",
+      "seatStusCd": "00",
+      "seatNo": "3",
+      "ycoordEndVal": "0019",
+      "xcoordEndVal": "0007",
+      "seatRowNm": "I",
+      "seatLocNo": "00100100050017"
+     }
+    ]
+   }
+  ]
+ }
+}

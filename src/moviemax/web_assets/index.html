@@ -10,9 +10,9 @@
     <title>max.wondering — CGV·메가박스 상영 감지 콘솔</title>
     <meta name="description" content="CGV·메가박스 상영 회차와 잔여석을 추적하는 개인 관리 콘솔">
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-    <link rel="stylesheet" href="/assets/styles.css?v=20261203-3">
-    <link rel="stylesheet" href="/assets/refined.css?v=20261203-3">
-    <script src="/assets/app.js?v=20261203-3" defer></script>
+    <link rel="stylesheet" href="/assets/styles.css?v=20261204-1">
+    <link rel="stylesheet" href="/assets/refined.css?v=20261204-1">
+    <script src="/assets/app.js?v=20261204-1" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#mainContent">본문으로 바로가기</a>
@@ -493,7 +493,7 @@
           <span><i class="seat-swatch is-free"></i>빈 좌석</span>
           <span><i class="seat-swatch is-sold"></i>판매됨</span>
           <span><i class="seat-swatch is-selected"></i>지정</span>
-          <span><i class="seat-swatch is-special"></i>장애인석 등</span>
+          <span><i class="seat-swatch is-special"></i>특수석 (장애인석·이동식 등)</span>
         </div>
         <div class="seat-map-scroll">
           <div class="seat-screen" aria-hidden="true">SCREEN</div>
@@ -506,8 +506,8 @@
             <span>알림 조건</span>
             <select id="seatMinConsecutive"><option value="1">지정 좌석 중 하나라도 비면</option><option value="2">지정 좌석 중 연속 2석이 비면</option><option value="3">지정 좌석 중 연속 3석이 비면</option><option value="4">지정 좌석 중 연속 4석이 비면</option><option value="5">지정 좌석 중 연속 5석이 비면</option><option value="6">지정 좌석 중 연속 6석이 비면</option></select>
           </label>
-          <label>
-            <span>예매 인원 (좌석 화면에 미리 선택)</span>
+          <label id="seatTicketField">
+            <span>예매 인원 (메가박스 좌석 화면에 미리 선택)</span>
             <select id="seatTicketCount"><option value="1">성인 1명</option><option value="2">성인 2명</option><option value="3">성인 3명</option><option value="4">성인 4명</option><option value="5">성인 5명</option><option value="6">성인 6명</option><option value="7">성인 7명</option><option value="8">성인 8명</option></select>
           </label>
         </div>

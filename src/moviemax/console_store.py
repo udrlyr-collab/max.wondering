@@ -1904,6 +1904,7 @@ class ConsoleStore:
         *,
         free_seats: int,
         booking_url: str,
+        ticket_count: int | None = None,
     ) -> bool:
         """Remember which chosen seats are open; alert when new ones open."""
         observed_at = _now()
@@ -1949,7 +1950,11 @@ class ConsoleStore:
                         "labels": [str(seat["label"]) for seat in matched],
                         "new_labels": [str(seat["label"]) for seat in new_seats],
                         "min_consecutive": int(row["min_consecutive"]),
-                        "ticket_count": int(row["ticket_count"]),
+                        "ticket_count": (
+                            int(row["ticket_count"])
+                            if ticket_count is None
+                            else ticket_count
+                        ),
                     },
                     "changes": [
                         {

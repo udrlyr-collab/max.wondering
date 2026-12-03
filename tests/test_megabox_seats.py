@@ -1,17 +1,24 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
 
+from moviemax.cgv import CgvClient
 from moviemax.config import Settings
 from moviemax.console_web import create_app
-from moviemax.megabox import MegaboxClient, booking_url, preferred_free_seats
+from moviemax.megabox import MegaboxClient, booking_url
+from moviemax.seats import preferred_free_seats
 from moviemax.telegram import render_event_messages
 from moviemax.web_push import render_web_push_payload
+from tests.test_console_store import screening as cgv_screening
 from tests.test_console_web import console_context, mutation_headers  # noqa: F401
 from tests.test_console_worker import worker_context  # noqa: F401
 from tests.test_megabox import FakeMegaboxSession, FakeResponse, megabox_client
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def seat(seat_id: str, x: int, y: int, *, free: bool) -> dict[str, Any]:
@@ -267,26 +274,121 @@ def test_seat_preference_api_validates_against_live_map(
         assert cleared.json() == {"preference": None}
 
 
-def test_cgv_screenings_reject_seat_preferences(console_context) -> None:  # noqa: F811
-    settings, store, _catalog, client = console_context
+class CgvSeatSession:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+        self.calls: list[dict[str, Any]] = []
+
+    def get(self, url: str, *, params: dict[str, Any], **_kwargs: Any) -> FakeResponse:
+        assert url.endswith("/api/v1/booking/searchIfSeatData")
+        self.calls.append(dict(params))
+        return FakeResponse(self.payload)
+
+
+def cgv_seat_payload() -> dict[str, Any]:
+    return json.loads((FIXTURES / "cgv_seat_map.json").read_text(encoding="utf-8"))
+
+
+def test_cgv_seat_map_normalises_grid_and_flags_special_seats() -> None:
+    session = CgvSeatSession(cgv_seat_payload())
+    seats = CgvClient(Settings(), session).get_seat_map(
+        "0013", "20261220", "003", "7"
+    )["seats"]
+    assert session.calls == [
+        {
+            "coCd": "A420",
+            "siteNo": "0013",
+            "scnYmd": "20261220",
+            "scnsNo": "003",
+            "scnSseq": "7",
+        }
+    ]
+    by_label = {item["label"]: item for item in seats}
+    # CGV seats span two coordinate units; they are scaled to one cell each.
+    assert [(by_label[name]["x"], by_label[name]["width"]) for name in ("A1", "A2")] == [
+        (0, 1),
+        (1, 1),
+    ]
+    assert by_label["A5"]["x"] - by_label["A4"]["x"] == 2  # aisle gap kept
+    assert all(item["free"] for item in seats)
+    assert by_label["I3"]["special"] is True
+    assert "이동식" in by_label["I3"]["note"]
+    assert by_label["A1"]["special"] is False
+
+
+def test_cgv_chosen_seats_alert_with_the_screening_link(
+    worker_context,  # noqa: F811
+    monkeypatch,
+) -> None:
+    _settings, _base_settings, store, worker = worker_context
+    seat_state = {"A1": False, "A2": False}
+
+    def get_seat_map(_self: CgvClient, *_args: str) -> dict[str, Any]:
+        return {
+            "seats": [
+                seat("A1", 0, 0, free=seat_state["A1"]),
+                seat("A2", 1, 0, free=seat_state["A2"]),
+            ]
+        }
+
+    monkeypatch.setattr(CgvClient, "get_seat_map", get_seat_map)
     target = store.create_target(
         site_no="0013",
         site_name="용산아이파크몰",
-        movie_no="1",
+        movie_no="30001323",
         movie_name="오디세이",
         format_code="48",
         format_keyword="IMAX",
     )
-    from tests.test_console_store import screening
-
-    store.apply_snapshot(target["id"], target["version"], [screening()])
-    screening_id = store.list_screenings(target["id"])[0]["id"]
-    response = client.put(
-        f"/api/v1/screenings/{screening_id}/seat-preference",
-        json={"seat_ids": ["F7"]},
-        headers=mutation_headers(settings),
+    original = cgv_screening()
+    store.apply_snapshot(target["id"], target["version"], [original])
+    item = store.list_screenings(target["id"])[0]
+    store.set_seat_preference(
+        item["id"],
+        get_seat_map(None)["seats"],  # type: ignore[arg-type]
+        min_consecutive=2,
+        ticket_count=3,
     )
-    assert response.status_code == 400
+
+    seat_state.update(A1=True, A2=True)
+    assert worker.check_seat_preferences(target["id"]) == 1
+    event = next(
+        entry for entry in store.pending_events(limit=20) if "preferred_seats" in entry.payload
+    )
+    # CGV links cannot preselect a head count, so the alert does not claim one.
+    assert event.payload["preferred_seats"]["ticket_count"] == 0
+    assert event.payload["changes"][0]["screening"]["booking_url"] == original.booking_url
+    message = render_event_messages(event)[0]
+    assert "CGV 원하는 좌석 발생" in message
+    assert "성인" not in message
+
+
+def test_cgv_seat_preference_api_uses_the_cgv_map(console_context) -> None:  # noqa: F811
+    settings, store, catalog, _client = console_context
+    catalog.get_seat_map = lambda *_args: {  # type: ignore[attr-defined]
+        "seats": [seat("A1", 0, 0, free=True), seat("A2", 1, 0, free=False)]
+    }
+    app = create_app(settings, store=store, catalog_client=catalog)
+    target = store.create_target(
+        site_no="0013",
+        site_name="용산아이파크몰",
+        movie_no="30001323",
+        movie_name="오디세이",
+        format_code="48",
+        format_keyword="IMAX",
+    )
+    store.apply_snapshot(target["id"], target["version"], [cgv_screening()])
+    screening_id = store.list_screenings(target["id"])[0]["id"]
+    with TestClient(app) as client:
+        seat_map = client.get(f"/api/v1/screenings/{screening_id}/seat-map").json()
+        assert [entry["label"] for entry in seat_map["seats"]] == ["A1", "A2"]
+        saved = client.put(
+            f"/api/v1/screenings/{screening_id}/seat-preference",
+            json={"seat_ids": ["A1", "A2"]},
+            headers=mutation_headers(settings),
+        )
+    assert saved.status_code == 200
+    assert saved.json()["preference"]["matched"] == ["A1"]
 
 
 def test_large_seat_selection_is_saved(console_context) -> None:  # noqa: F811

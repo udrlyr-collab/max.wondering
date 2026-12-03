@@ -90,42 +90,6 @@ def booking_url(play_schedule_no: str, ticket_count: int = 0) -> str:
     return f"{MEGABOX_BASE_URL}/booking/seat?{urlencode(params)}"
 
 
-def preferred_free_seats(
-    seats: Sequence[Mapping[str, Any]],
-    preferred_ids: Sequence[str],
-    min_consecutive: int = 1,
-) -> list[dict[str, Any]]:
-    """Return the chosen seats that are open and satisfy the run-length rule.
-
-    With ``min_consecutive`` above one, only open chosen seats that sit next to
-    each other in the same row, in runs at least that long, count.
-    """
-    by_id = {str(seat["id"]): seat for seat in seats}
-    free = [
-        dict(by_id[seat_id])
-        for seat_id in dict.fromkeys(str(value) for value in preferred_ids)
-        if seat_id in by_id and by_id[seat_id].get("free")
-    ]
-    free.sort(key=lambda seat: (int(seat["y"]), int(seat["x"])))
-    if min_consecutive <= 1:
-        return free
-    matched: list[dict[str, Any]] = []
-    run: list[dict[str, Any]] = []
-    for seat in free:
-        previous = run[-1] if run else None
-        adjacent = (
-            previous is not None
-            and int(previous["y"]) == int(seat["y"])
-            and int(seat["x"]) == int(previous["x"]) + int(previous.get("width") or 1)
-        )
-        if not adjacent:
-            if len(run) >= min_consecutive:
-                matched.extend(run)
-            run = []
-        run.append(seat)
-    if len(run) >= min_consecutive:
-        matched.extend(run)
-    return matched
 
 
 class MegaboxClient:
