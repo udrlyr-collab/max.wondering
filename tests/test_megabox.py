@@ -122,7 +122,7 @@ def test_screenings_parse_seats_times_and_booking_state() -> None:
     assert dolby.end_time == "1240"
     assert dolby.is_sale_open
     assert dolby.booking_url == (
-        "https://m.megabox.co.kr/booking/seat?playSchdlNo=2612161581041"
+        "https://www.megabox.co.kr/booking/seat?playSchdlNo=2612161581041"
     )
 
 

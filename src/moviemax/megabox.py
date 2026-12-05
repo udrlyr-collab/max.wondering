@@ -14,6 +14,9 @@ from moviemax.models import Screening
 
 MEGABOX_COMPANY_CODE = "MEGABOX"
 MEGABOX_BASE_URL = "https://m.megabox.co.kr"
+# Booking links use the desktop host: desktop browsers get the desktop seat
+# page, and phones are redirected to the mobile one with the query intact.
+MEGABOX_BOOKING_URL = "https://www.megabox.co.kr"
 _BOOKING_LIST_PATH = "/on/oh/ohb/SimpleBooking/selectBokdList.do"
 _SEAT_PREVIEW_PATH = "/on/oh/ohb/SimpleBooking/selectSeatPreviewInfo.do"
 # GERN_SELL is an ordinary open seat; SCT01 is an open special seat such as a
@@ -87,7 +90,7 @@ def booking_url(play_schedule_no: str, ticket_count: int = 0) -> str:
     params = {"playSchdlNo": play_schedule_no}
     if 0 < ticket_count <= MAX_TICKET_COUNT:
         params["preTikcetKind"] = f"{ADULT_TICKET_KIND} : {ticket_count},"
-    return f"{MEGABOX_BASE_URL}/booking/seat?{urlencode(params)}"
+    return f"{MEGABOX_BOOKING_URL}/booking/seat?{urlencode(params)}"
 
 
 

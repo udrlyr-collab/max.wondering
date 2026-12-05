@@ -85,7 +85,7 @@ def test_seat_map_parses_status_and_special_seats() -> None:
         ("A16", True, True),
     ]
     assert booking_url("2612161581041", 2) == (
-        "https://m.megabox.co.kr/booking/seat?playSchdlNo=2612161581041"
+        "https://www.megabox.co.kr/booking/seat?playSchdlNo=2612161581041"
         "&preTikcetKind=TKA+%3A+2%2C"
     )
 
