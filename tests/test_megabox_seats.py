@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from moviemax.cgv import CgvClient
 from moviemax.config import Settings
 from moviemax.console_web import create_app
-from moviemax.megabox import MegaboxClient, booking_url
+from moviemax.megabox import MegaboxClient, booking_url, mobile_booking_url
 from moviemax.seats import preferred_free_seats
 from moviemax.telegram import render_event_messages
 from moviemax.web_push import render_web_push_payload
@@ -85,7 +85,7 @@ def test_seat_map_parses_status_and_special_seats() -> None:
         ("A16", True, True),
     ]
     assert booking_url("2612161581041", 2) == (
-        "https://www.megabox.co.kr/booking/seat?playSchdlNo=2612161581041"
+        "https://www.megabox.co.kr/booking?playSchdlNo=2612161581041"
         "&preTikcetKind=TKA+%3A+2%2C"
     )
 
@@ -421,3 +421,34 @@ def test_large_seat_selection_is_saved(console_context) -> None:  # noqa: F811
         )
     assert saved.status_code == 200
     assert len(saved.json()["preference"]["seats"]) == 70
+
+
+def test_mobile_booking_url_points_phones_at_the_mobile_seat_page() -> None:
+    desktop = booking_url("2612161581041", 2)
+    assert mobile_booking_url(desktop) == (
+        "https://m.megabox.co.kr/booking/seat?playSchdlNo=2612161581041"
+        "&preTikcetKind=TKA+%3A+2%2C"
+    )
+    cgv = "https://cgv.co.kr/cnm/movieBook/movie?siteNo=0013"
+    assert mobile_booking_url(cgv) == cgv
+
+
+def test_booking_redirect_sends_phones_to_the_mobile_seat_page(
+    console_context,  # noqa: F811
+) -> None:
+    _settings, _store, _catalog, client = console_context
+    desktop = booking_url("2612161581041", 2)
+    from_pc = client.get(
+        "/booking",
+        params={"url": desktop},
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        follow_redirects=False,
+    )
+    assert from_pc.headers["location"] == desktop
+    from_phone = client.get(
+        "/booking",
+        params={"url": desktop},
+        headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile"},
+        follow_redirects=False,
+    )
+    assert from_phone.headers["location"] == mobile_booking_url(desktop)

@@ -583,10 +583,33 @@ function detailPairsHtml(pairs, className = "detail-pairs") {
     <div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value ?? "—")}</dd></div>`).join("")}</dl>`;
 }
 
+function isMobileDevice() {
+  return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+}
+
+// Megabox's desktop seat map only works inside its desktop booking page, while
+// phones need the mobile seat page; mirrors megabox.mobile_booking_url().
+function deviceBookingUrl(url) {
+  try {
+    const parsed = new URL(url, window.location.origin);
+    const host = parsed.hostname.toLowerCase();
+    const schedule = parsed.searchParams.get("playSchdlNo");
+    if (!isMobileDevice() || !schedule || !(host === "megabox.co.kr" || host.endsWith(".megabox.co.kr"))) return url;
+    const mobile = new URL("https://m.megabox.co.kr/booking/seat");
+    mobile.searchParams.set("playSchdlNo", schedule);
+    const preset = parsed.searchParams.get("preTikcetKind");
+    if (preset) mobile.searchParams.set("preTikcetKind", preset);
+    return mobile.href;
+  } catch (_error) {
+    return url;
+  }
+}
+
 function bookingButton(url, label = "예매하기") {
   if (!url) return "";
   try {
-    const parsed = new URL(url, window.location.origin);
+    const parsed = new URL(deviceBookingUrl(url), window.location.origin);
     if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("unsupported URL");
     if (label === "예매하기") {
       return `<a class="button booking-button" href="${escapeHtml(parsed.href)}" target="_blank" rel="noopener noreferrer">예매하기</a>`;

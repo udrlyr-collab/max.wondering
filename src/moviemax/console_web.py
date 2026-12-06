@@ -32,6 +32,7 @@ from moviemax.megabox import (
     MEGABOX_COMPANY_CODE,
     MegaboxClient,
     MegaboxError,
+    mobile_booking_url,
 )
 from moviemax.polling import MAX_POLL_JITTER_SECONDS, MIN_POLL_INTERVAL_SECONDS
 from moviemax.seats import fetch_seat_map, preferred_free_seats
@@ -44,6 +45,7 @@ mimetypes.add_type("font/ttf", ".ttf")
 mimetypes.add_type("font/woff2", ".woff2")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _MUTATION_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_MOBILE_USER_AGENT = re.compile(r"Mobi|Android|iPhone|iPad|iPod", re.IGNORECASE)
 _MAX_BODY_BYTES = 32 * 1024
 
 
@@ -944,6 +946,7 @@ def create_app(
 
     @app.get("/booking", include_in_schema=False)
     def booking_redirect(
+        request: Request,
         url: str = Query(min_length=1, max_length=2048),
     ) -> RedirectResponse:
         parsed = urlparse(url)
@@ -962,6 +965,8 @@ def create_app(
                 status.HTTP_400_BAD_REQUEST,
                 "허용되지 않은 예매 주소입니다",
             )
+        if _MOBILE_USER_AGENT.search(request.headers.get("user-agent", "")):
+            url = mobile_booking_url(url)
         return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
 
     @app.get("/service-worker.js", include_in_schema=False)

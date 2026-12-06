@@ -5,7 +5,7 @@ import time
 from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from curl_cffi import requests
 
@@ -14,8 +14,9 @@ from moviemax.models import Screening
 
 MEGABOX_COMPANY_CODE = "MEGABOX"
 MEGABOX_BASE_URL = "https://m.megabox.co.kr"
-# Booking links use the desktop host: desktop browsers get the desktop seat
-# page, and phones are redirected to the mobile one with the query intact.
+# The desktop seat map only works inside the desktop booking page, which
+# opens one screening from /booking?playSchdlNo=. Phones need the mobile seat
+# page instead (it also honours the adult preset), see mobile_booking_url().
 MEGABOX_BOOKING_URL = "https://www.megabox.co.kr"
 _BOOKING_LIST_PATH = "/on/oh/ohb/SimpleBooking/selectBokdList.do"
 _SEAT_PREVIEW_PATH = "/on/oh/ohb/SimpleBooking/selectSeatPreviewInfo.do"
@@ -90,7 +91,27 @@ def booking_url(play_schedule_no: str, ticket_count: int = 0) -> str:
     params = {"playSchdlNo": play_schedule_no}
     if 0 < ticket_count <= MAX_TICKET_COUNT:
         params["preTikcetKind"] = f"{ADULT_TICKET_KIND} : {ticket_count},"
-    return f"{MEGABOX_BOOKING_URL}/booking/seat?{urlencode(params)}"
+    return f"{MEGABOX_BOOKING_URL}/booking?{urlencode(params)}"
+
+
+def mobile_booking_url(url: str) -> str:
+    """Turn a desktop Megabox booking link into the mobile seat page link.
+
+    Anything that is not a Megabox screening link is returned unchanged.
+    """
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host != "megabox.co.kr" and not host.endswith(".megabox.co.kr"):
+        return url
+    query = parse_qs(parsed.query)
+    schedule = (query.get("playSchdlNo") or [""])[0]
+    if not schedule:
+        return url
+    params = {"playSchdlNo": schedule}
+    preset = (query.get("preTikcetKind") or [""])[0]
+    if preset:
+        params["preTikcetKind"] = preset
+    return f"{MEGABOX_BASE_URL}/booking/seat?{urlencode(params)}"
 
 
 

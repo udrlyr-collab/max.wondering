@@ -6,9 +6,22 @@ from typing import Any
 
 from curl_cffi import requests
 
+from moviemax.megabox import mobile_booking_url
 from moviemax.models import OutboxEvent, Screening
 
 _MEGABOX_COMPANY_CODE = "MEGABOX"
+
+
+def _booking_links(item: Screening, label: str) -> str:
+    link = f'<a href="{_safe(item.booking_url)}">{label}</a>'
+    if item.company_code.upper() != _MEGABOX_COMPANY_CODE:
+        return link
+    mobile = mobile_booking_url(item.booking_url)
+    short = label.removeprefix("해당 회차 ")
+    return (
+        f'<a href="{_safe(item.booking_url)}">PC로 {short}</a> · '
+        f'<a href="{_safe(mobile)}">휴대폰으로 {short}</a>'
+    )
 
 
 def _chain(screening: Screening) -> str:
@@ -114,7 +127,7 @@ def _screening_event_messages(event: OutboxEvent, title: str) -> list[str]:
             f"{_safe(_time(item.start_time))}–{_safe(_time(item.end_time))}\n"
             f"  {_safe(item.screen_name)} · {_safe(item.format_name)} · "
             f"{_safe(_availability(item))}\n"
-            f'  <a href="{_safe(item.booking_url)}">해당 회차 예매하기</a>'
+            f"  {_booking_links(item, '해당 회차 예매하기')}"
         )
         for item in screenings
     ]
@@ -150,11 +163,9 @@ def _preferred_seat_messages(
     ]
     if new_labels and new_labels != labels:
         lines.append(f"새로 빈 좌석: {_safe(new_labels)}")
-    lines.append(
-        f'<a href="{_safe(item.booking_url)}">좌석 화면 열기'
-        + (f" (성인 {tickets}명)" if tickets else "")
-        + "</a>"
-    )
+    lines.append(_booking_links(item, "좌석 화면 열기"))
+    if tickets:
+        lines.append(f"휴대폰 링크는 성인 {tickets}명이 미리 선택됩니다.")
     return ["\n".join(lines)]
 
 
@@ -206,7 +217,7 @@ def render_event_messages(event: OutboxEvent) -> list[str]:
                 f"{_safe(item.free_seats)}석 "
                 f"({_safe(f'{item.free_seats - old:+d}')}석) / "
                 f"총 {_safe(item.total_seats)}석\n"
-                f'  <a href="{_safe(item.booking_url)}">해당 회차 예매하기</a>'
+                f"  {_booking_links(item, '해당 회차 예매하기')}"
             )
             for item, old in parsed
         ]
