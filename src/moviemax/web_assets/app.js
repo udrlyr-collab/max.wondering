@@ -1709,6 +1709,27 @@ async function createWebPushSubscription(registration) {
   });
 }
 
+// Chrome can lose an origin's push keys while the service worker survives and
+// then rejects every subscribe with "could not retrieve the public key".
+// Registering the worker afresh clears that state.
+function isBrokenPushStateError(error) {
+  const message = String(error?.message || "");
+  return error?.name === "AbortError" || /public key|Registration failed/i.test(message);
+}
+
+async function subscribeWithRecovery(registration) {
+  try {
+    return { registration, subscription: await createWebPushSubscription(registration) };
+  } catch (error) {
+    if (!isBrokenPushStateError(error)) throw error;
+    await registration.unregister();
+    state.webPush.registration = null;
+    const fresh = await webPushRegistration();
+    await navigator.serviceWorker.ready;
+    return { registration: fresh, subscription: await createWebPushSubscription(fresh) };
+  }
+}
+
 async function replaceInactiveWebPushSubscription(registration, subscription) {
   const endpoint = String(subscription?.endpoint || "");
   if (!endpoint) throw new Error("갱신할 브라우저 구독 주소를 찾지 못했습니다.");
@@ -1951,10 +1972,10 @@ async function enableWebPush() {
         ? "알림 권한이 차단되었습니다. 브라우저 사이트 설정에서 허용하세요."
         : "알림 권한이 허용되지 않았습니다.");
     }
-    const registration = await webPushRegistration();
+    let registration = await webPushRegistration();
     let subscription = await registration.pushManager.getSubscription();
     if (!subscription) {
-      subscription = await createWebPushSubscription(registration);
+      ({ registration, subscription } = await subscribeWithRecovery(registration));
     } else if (state.webPush.serverInactive) {
       subscription = await replaceInactiveWebPushSubscription(registration, subscription);
     }
