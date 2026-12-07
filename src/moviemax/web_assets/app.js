@@ -1033,8 +1033,10 @@ function activityOverviewHtml(item) {
     </dl>
     <div class="activity-actions">
       <span>${escapeHtml(deliveryStatus(item))}</span>
-      ${openedSeatsButtonHtml(item)}
-      ${bookingButton(activityBookingUrl(item, screening))}
+      <div class="activity-buttons">
+        ${openedSeatsButtonHtml(item)}
+        ${bookingButton(activityBookingUrl(item, screening))}
+      </div>
     </div>`;
 }
 
@@ -1054,7 +1056,7 @@ function openedSeatsFactHtml(item) {
 function openedSeatsButtonHtml(item) {
   const seats = openedSeats(item);
   if (!seats.length || !item.screening_id) return "";
-  return `<button class="button button-secondary seat-view-button" type="button" data-seat-view-id="${escapeHtml(item.screening_id)}" data-seat-view-ids="${escapeHtml(seats.map((seat) => seat.id).join(","))}" data-seat-view-labels="${escapeHtml(seats.map((seat) => seat.label).join(", "))}">위치 보기</button>`;
+  return `<button class="button button-secondary seat-view-button" type="button" data-seat-view-id="${escapeHtml(item.screening_id)}" data-seat-view-ids="${escapeHtml(seats.map((seat) => seat.id).join(","))}" data-seat-view-labels="${escapeHtml(seats.map((seat) => seat.label).join(", "))}">좌석 보기</button>`;
 }
 
 function screeningDetailHtml(screening = {}, previousValue = null, changes = []) {

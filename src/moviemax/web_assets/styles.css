@@ -3122,8 +3122,15 @@ code {
   font-weight: 700;
 }
 
-.seat-view-button {
-  min-height: 30px;
-  padding: 0 10px;
-  font-size: 11px;
+.activity-buttons {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.activity-actions .seat-view-button {
+  height: 32px;
+  min-height: 32px;
+  padding-inline: 10px;
 }

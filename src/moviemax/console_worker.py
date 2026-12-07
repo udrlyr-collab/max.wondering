@@ -184,15 +184,21 @@ class ConsoleWorker:
                 continue
             maps[job["screening_id"]] = seats
             free_ids = {str(seat["id"]) for seat in seats if seat.get("free")}
+            baseline = free_ids
             if job["free_ids"] is not None:
                 previous_ids = set(job["free_ids"])
                 opened = sorted(
                     (seat for seat in seats if str(seat["id"]) in free_ids - previous_ids),
                     key=lambda seat: (int(seat["y"]), int(seat["x"])),
                 )
-                if opened:
-                    self.store.attach_opened_seats(job["screening_id"], opened)
-            self.store.save_seat_snapshot(job["screening_id"], free_ids, free_seats)
+                # The seat map can update before the timetable count does. Seats
+                # that open without an alert in this poll stay out of the
+                # baseline so the next seat-increase alert still names them.
+                if opened and not self.store.attach_opened_seats(
+                    job["screening_id"], opened
+                ):
+                    baseline = free_ids & previous_ids
+            self.store.save_seat_snapshot(job["screening_id"], baseline, free_seats)
         return maps
 
     def check_seat_preferences(
