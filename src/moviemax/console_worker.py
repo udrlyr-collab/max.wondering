@@ -194,10 +194,10 @@ class ConsoleWorker:
                 # The seat map can update before the timetable count does. Seats
                 # that open without an alert in this poll stay out of the
                 # baseline so the next seat-increase alert still names them.
-                if opened and not self.store.attach_opened_seats(
-                    job["screening_id"], opened
-                ):
-                    baseline = free_ids & previous_ids
+                if opened:
+                    self.store.record_opened_seats(job["screening_id"], opened)
+                    if not self.store.attach_opened_seats(job["screening_id"], opened):
+                        baseline = free_ids & previous_ids
             self.store.save_seat_snapshot(job["screening_id"], baseline, free_seats)
         return maps
 

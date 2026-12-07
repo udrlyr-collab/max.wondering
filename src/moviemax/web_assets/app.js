@@ -1041,7 +1041,8 @@ function activityOverviewHtml(item) {
 }
 
 function openedSeats(item) {
-  const seats = item?.notification?.opened_seats;
+  const own = Array.isArray(item?.opened_seats) ? item.opened_seats : [];
+  const seats = own.length ? own : item?.notification?.opened_seats;
   return Array.isArray(seats) ? seats.filter((seat) => seat && seat.id) : [];
 }
 

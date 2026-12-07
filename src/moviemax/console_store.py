@@ -491,6 +491,10 @@ class ConsoleStore:
                 connection.execute(
                     "ALTER TABLE seat_history ADD COLUMN payload_json TEXT"
                 )
+            if "opened_seats_json" not in history_columns:
+                connection.execute(
+                    "ALTER TABLE seat_history ADD COLUMN opened_seats_json TEXT"
+                )
                 connection.execute(
                     """
                     UPDATE seat_history
@@ -1978,6 +1982,28 @@ class ConsoleStore:
             )
         return True
 
+    def record_opened_seats(
+        self,
+        screening_id: int,
+        opened: Sequence[Mapping[str, Any]],
+    ) -> bool:
+        """Store newly opened seats on the screening's current history row."""
+        seats = [{"id": str(seat["id"]), "label": str(seat["label"])} for seat in opened]
+        with self._connection(immediate=True) as connection:
+            cursor = connection.execute(
+                """
+                UPDATE seat_history
+                SET opened_seats_json = ?
+                WHERE screening_id = ?
+                  AND revision = (
+                      SELECT revision FROM console_screenings WHERE id = ?
+                  )
+                  AND opened_seats_json IS NULL
+                """,
+                (_canonical_json(seats), screening_id, screening_id),
+            )
+        return cursor.rowcount == 1
+
     def mark_seat_check_skipped(self, screening_id: int) -> None:
         with self._connection(immediate=True) as connection:
             connection.execute(
@@ -2354,6 +2380,11 @@ class ConsoleStore:
             "changes": changes,
             "details_complete": details_complete,
             "booking_url": str(current.get("booking_url") or ""),
+            "opened_seats": (
+                json.loads(str(row["opened_seats_json"]))
+                if row["opened_seats_json"]
+                else (notification or {}).get("opened_seats") or []
+            ),
             "notification": notification,
             "payload": payload,
             "sent_at": notification["sent_at"] if notification else None,
@@ -2425,6 +2456,7 @@ class ConsoleStore:
                         h.control_yn AS current_control_yn,
                         h.payload_json AS current_payload_json,
                         h.observed_at,
+                        h.opened_seats_json,
                         p.revision AS previous_revision,
                         p.free_seats AS previous_free_seats,
                         p.total_seats AS previous_total_seats,

@@ -604,3 +604,59 @@ def test_seats_opening_before_the_count_rises_are_still_reported(
         "J14",
         "J15",
     ]
+
+
+def test_activity_log_shows_opened_seats_without_an_alert(
+    worker_context,  # noqa: F811
+    monkeypatch,
+) -> None:
+    _settings, _base_settings, store, worker = worker_context
+    session = FakeMegaboxSession()
+    open_seats: set[str] = set()
+
+    def get_seat_map(_self: MegaboxClient, _no: str) -> dict[str, Any]:
+        return {
+            "seats": [
+                seat(label, x, 1, free=label in open_seats)
+                for x, label in enumerate(["H5", "H6", "H7"])
+            ]
+        }
+
+    monkeypatch.setattr(MegaboxClient, "get_seat_map", get_seat_map)
+    monkeypatch.setattr(
+        "moviemax.console_worker.MegaboxClient",
+        lambda settings: MegaboxClient(settings, session),
+    )
+    target = store.create_target(
+        company_code="MEGABOX",
+        site_no="1581",
+        site_name="목동",
+        movie_no="26078700",
+        movie_name="둠스데이",
+        format_keyword="전체 포맷",
+    )
+    worker.process_target(target)
+    dolby = next(
+        item
+        for item in store.list_screenings(target["id"])
+        if item["start_time"] == "1000"
+    )
+    # Watched, but only increases of 10 or more raise an alert.
+    store.set_watch(dolby["id"], enabled=True, seat_change_threshold=10)
+
+    def poll(count: int) -> None:
+        for row in session.payload["scheduleList"]:
+            if row["playSchdlNo"] == "2612161581041":
+                row["restSeatCnt"] = count
+        current = store.get_target(target["id"])
+        assert current is not None
+        worker.process_target(current)
+
+    poll(0)  # baseline
+    open_seats.update({"H6", "H7"})
+    poll(2)
+    assert not [
+        item for item in store.pending_events(limit=20) if item.kind == "seat_increases"
+    ]
+    history = store.list_activity_page(target_id=target["id"], kind="seat_increases")
+    assert [seat["label"] for seat in history["items"][0]["opened_seats"]] == ["H6", "H7"]
