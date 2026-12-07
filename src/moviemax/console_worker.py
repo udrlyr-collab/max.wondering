@@ -24,6 +24,9 @@ from moviemax.web_push import WebPushClient, WebPushError, render_web_push_paylo
 logger = logging.getLogger(__name__)
 
 SEAT_FULL_CHECK_EVERY = 5
+# Seat maps fetched per target poll to locate opened seats; keeps CGV and
+# Megabox traffic bounded when many watched screenings move at once.
+SEAT_MAP_FETCH_LIMIT = 8
 
 
 def _now() -> datetime:
@@ -147,7 +150,56 @@ class ConsoleWorker:
             for target in targets
         }
 
-    def check_seat_preferences(self, target_id: int) -> int:
+    def track_seat_positions(self, target_id: int) -> dict[int, list[dict[str, Any]]]:
+        """Record which seats of watched screenings are open, naming new ones.
+
+        A watched screening's map is read whenever its open-seat count differs
+        from the last map, so a seat that was sold and then cancelled is still
+        reported as newly open. Increases are read first, within a per-poll cap.
+        """
+        due = []
+        for job in self.store.seat_snapshot_jobs(target_id):
+            free_seats = int(job["screening"].get("free_seats") or 0)
+            previous = job["snapshot_free_seats"]
+            if previous is None or int(previous) != free_seats:
+                increase = previous is not None and free_seats > int(previous)
+                due.append((not increase, job, free_seats))
+        due.sort(key=lambda item: (item[0], item[1]["screening_id"]))
+        maps: dict[int, list[dict[str, Any]]] = {}
+        for index, (_order, job, free_seats) in enumerate(due[:SEAT_MAP_FETCH_LIMIT]):
+            if index and self.base_settings.request_gap_seconds:
+                time.sleep(self.base_settings.request_gap_seconds)
+            try:
+                seats = fetch_seat_map(
+                    self.base_settings,
+                    job["screening"],
+                    megabox=MegaboxClient(self.base_settings),
+                )["seats"]
+            except Exception as exc:  # noqa: BLE001 - positions are best effort
+                logger.warning(
+                    "Seat map read failed for screening %d: %s",
+                    job["screening_id"],
+                    _safe_error(exc),
+                )
+                continue
+            maps[job["screening_id"]] = seats
+            free_ids = {str(seat["id"]) for seat in seats if seat.get("free")}
+            if job["free_ids"] is not None:
+                previous_ids = set(job["free_ids"])
+                opened = sorted(
+                    (seat for seat in seats if str(seat["id"]) in free_ids - previous_ids),
+                    key=lambda seat: (int(seat["y"]), int(seat["x"])),
+                )
+                if opened:
+                    self.store.attach_opened_seats(job["screening_id"], opened)
+            self.store.save_seat_snapshot(job["screening_id"], free_ids, free_seats)
+        return maps
+
+    def check_seat_preferences(
+        self,
+        target_id: int,
+        seat_maps: dict[int, list[dict[str, Any]]] | None = None,
+    ) -> int:
         """Look at the seat map of screenings whose chosen seats may have opened.
 
         The map is only fetched when the open-seat count moved, plus every
@@ -158,8 +210,10 @@ class ConsoleWorker:
         for job in self.store.seat_preference_jobs(target_id):
             screening = job["screening"]
             free_seats = int(screening.get("free_seats") or 0)
+            cached = (seat_maps or {}).get(job["screening_id"])
             due = (
-                job["last_checked_free_seats"] is None
+                cached is not None
+                or job["last_checked_free_seats"] is None
                 or int(job["last_checked_free_seats"]) != free_seats
                 or job["checks_since_full"] + 1 >= SEAT_FULL_CHECK_EVERY
             )
@@ -167,10 +221,14 @@ class ConsoleWorker:
                 self.store.mark_seat_check_skipped(job["screening_id"])
                 continue
             try:
-                seat_map = fetch_seat_map(
-                    self.base_settings,
-                    screening,
-                    megabox=MegaboxClient(self.base_settings),
+                seat_map = (
+                    {"seats": cached}
+                    if cached is not None
+                    else fetch_seat_map(
+                        self.base_settings,
+                        screening,
+                        megabox=MegaboxClient(self.base_settings),
+                    )
                 )
             except Exception as exc:  # noqa: BLE001 - one map must not stop polling
                 logger.warning(
@@ -215,7 +273,10 @@ class ConsoleWorker:
             )
             summary = self.store.apply_snapshot(target_id, version, screenings)
             self.store.mark_target_success(target_id, expected_version=version)
-            summary["preferred_seat_alerts"] = self.check_seat_preferences(target_id)
+            seat_maps = self.track_seat_positions(target_id)
+            summary["preferred_seat_alerts"] = self.check_seat_preferences(
+                target_id, seat_maps
+            )
             logger.info(
                 "Target poll complete: id=%d site=%s movie=%s screenings=%d "
                 "new=%d opened=%d seat_increases=%d seat_decreases=%d",

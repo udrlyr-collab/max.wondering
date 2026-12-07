@@ -3105,3 +3105,25 @@ code {
 .seat-pick-button.is-on {
   border-color: var(--ink-strong);
 }
+
+.seat.is-highlight {
+  outline: 3px solid var(--amber);
+  outline-offset: 1px;
+  position: relative;
+  z-index: 1;
+}
+
+.seat-modal.is-read-only .seat {
+  cursor: default;
+}
+
+.activity-seat-positions dd {
+  color: var(--ink-strong);
+  font-weight: 700;
+}
+
+.seat-view-button {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 11px;
+}

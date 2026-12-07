@@ -335,6 +335,14 @@ class ConsoleStore:
                     updated_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS seat_snapshots (
+                    screening_id INTEGER PRIMARY KEY
+                        REFERENCES console_screenings(id) ON DELETE CASCADE,
+                    free_ids_json TEXT NOT NULL,
+                    free_seats INTEGER NOT NULL,
+                    observed_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS console_metadata (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -1886,6 +1894,90 @@ class ConsoleStore:
             for row in rows
         ]
 
+    def seat_snapshot_jobs(self, target_id: int) -> list[dict[str, Any]]:
+        """Watched screenings with the last seat map summary recorded for them."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT s.id, s.payload_json, n.free_ids_json,
+                       n.free_seats AS snapshot_free_seats
+                FROM console_screenings AS s
+                JOIN screening_watches AS w ON w.screening_id = s.id
+                LEFT JOIN seat_snapshots AS n ON n.screening_id = s.id
+                WHERE s.target_id = ? AND s.active = 1 AND w.enabled = 1
+                ORDER BY s.id
+                """,
+                (target_id,),
+            ).fetchall()
+        return [
+            {
+                "screening_id": int(row["id"]),
+                "screening": json.loads(str(row["payload_json"])),
+                "free_ids": (
+                    json.loads(str(row["free_ids_json"]))
+                    if row["free_ids_json"] is not None
+                    else None
+                ),
+                "snapshot_free_seats": row["snapshot_free_seats"],
+            }
+            for row in rows
+        ]
+
+    def save_seat_snapshot(
+        self,
+        screening_id: int,
+        free_ids: Iterable[str],
+        free_seats: int,
+    ) -> None:
+        now = _now()
+        with self._connection(immediate=True) as connection:
+            connection.execute(
+                """
+                INSERT INTO seat_snapshots(
+                    screening_id, free_ids_json, free_seats, observed_at
+                ) VALUES (?, ?, ?, ?)
+                ON CONFLICT(screening_id) DO UPDATE SET
+                    free_ids_json = excluded.free_ids_json,
+                    free_seats = excluded.free_seats,
+                    observed_at = excluded.observed_at
+                """,
+                (screening_id, _canonical_json(sorted(free_ids)), free_seats, now),
+            )
+
+    def attach_opened_seats(
+        self,
+        screening_id: int,
+        opened: Sequence[Mapping[str, Any]],
+    ) -> bool:
+        """Add seat positions to this poll's undelivered seat-increase alert."""
+        with self._connection(immediate=True) as connection:
+            row = connection.execute(
+                """
+                SELECT o.id, o.payload_json
+                FROM console_outbox AS o
+                JOIN console_screenings AS s ON s.id = o.screening_id
+                WHERE o.screening_id = ? AND o.revision = s.revision
+                  AND o.kind = 'seat_increases'
+                  AND o.sent_at IS NULL AND o.delivered_parts = 0
+                ORDER BY o.id DESC
+                LIMIT 1
+                """,
+                (screening_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            payload = json.loads(str(row["payload_json"]))
+            if payload.get("preferred_seats") or payload.get("opened_seats"):
+                return False
+            payload["opened_seats"] = [
+                {"id": str(seat["id"]), "label": str(seat["label"])} for seat in opened
+            ]
+            connection.execute(
+                "UPDATE console_outbox SET payload_json = ? WHERE id = ?",
+                (_canonical_json(payload), int(row["id"])),
+            )
+        return True
+
     def mark_seat_check_skipped(self, screening_id: int) -> None:
         with self._connection(immediate=True) as connection:
             connection.execute(
@@ -1946,6 +2038,10 @@ class ConsoleStore:
                 payload={
                     "seat_change_threshold": 1,
                     "seat_delta": len(new_seats),
+                    "opened_seats": [
+                        {"id": str(seat["id"]), "label": str(seat["label"])}
+                        for seat in new_seats
+                    ],
                     "preferred_seats": {
                         "labels": [str(seat["label"]) for seat in matched],
                         "new_labels": [str(seat["label"]) for seat in new_seats],
@@ -2226,6 +2322,7 @@ class ConsoleStore:
                     "seat_change_threshold"
                 ),
                 "seat_delta": notification_payload.get("seat_delta"),
+                "opened_seats": notification_payload.get("opened_seats") or [],
             }
 
         if kind in {"seat_increases", "seat_decreases"}:

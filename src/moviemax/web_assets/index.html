@@ -10,9 +10,9 @@
     <title>max.wondering — CGV·메가박스 상영 감지 콘솔</title>
     <meta name="description" content="CGV·메가박스 상영 회차와 잔여석을 추적하는 개인 관리 콘솔">
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-    <link rel="stylesheet" href="/assets/styles.css?v=20261207-1">
-    <link rel="stylesheet" href="/assets/refined.css?v=20261207-1">
-    <script src="/assets/app.js?v=20261207-1" defer></script>
+    <link rel="stylesheet" href="/assets/styles.css?v=20261207-2">
+    <link rel="stylesheet" href="/assets/refined.css?v=20261207-2">
+    <script src="/assets/app.js?v=20261207-2" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#mainContent">본문으로 바로가기</a>
@@ -501,7 +501,7 @@
             <p class="seat-map-status">좌석 배치를 불러오는 중…</p>
           </div>
         </div>
-        <div class="form-grid seat-options">
+        <div class="form-grid seat-options" id="seatOptions">
           <label>
             <span>알림 조건</span>
             <select id="seatMinConsecutive"><option value="1">지정 좌석 중 하나라도 비면</option><option value="2">지정 좌석 중 연속 2석이 비면</option><option value="3">지정 좌석 중 연속 3석이 비면</option><option value="4">지정 좌석 중 연속 4석이 비면</option><option value="5">지정 좌석 중 연속 5석이 비면</option><option value="6">지정 좌석 중 연속 6석이 비면</option></select>

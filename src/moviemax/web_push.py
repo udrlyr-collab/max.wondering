@@ -113,6 +113,14 @@ def render_web_push_payload(
         )
     else:
         click_url = fallback_url
+    opened_labels = [
+        str(seat.get("label"))
+        for seat in event.payload.get("opened_seats") or []
+        if isinstance(seat, Mapping)
+    ]
+    opened_text = ", ".join(opened_labels[:8]) + (
+        f" 외 {len(opened_labels) - 8}석" if len(opened_labels) > 8 else ""
+    )
     if preferred is not None:
         seats = [str(label) for label in preferred.get("labels") or []]
         labels = ", ".join(seats[:6]) + (f" 외 {len(seats) - 6}석" if len(seats) > 6 else "")
@@ -132,6 +140,7 @@ def render_web_push_payload(
         "body": (
             f"{site_name} · {format_name} · {session}\n"
             f"{screen_name} · {before} → {after}석"
+            + (f"\n빈 좌석: {opened_text}" if opened_text else "")
         ),
         "tag": f"moviemax-{event.event_key}",
         "url": click_url,

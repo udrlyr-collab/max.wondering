@@ -194,6 +194,9 @@ def render_event_messages(event: OutboxEvent) -> list[str]:
         preferred = event.payload.get("preferred_seats")
         if isinstance(preferred, dict):
             return _preferred_seat_messages(chain, first, preferred)
+        opened = _seat_list(
+            [seat.get("label") for seat in event.payload.get("opened_seats") or []]
+        )
         increasing = event.kind == "seat_increases"
         header = [
             (
@@ -217,7 +220,8 @@ def render_event_messages(event: OutboxEvent) -> list[str]:
                 f"{_safe(item.free_seats)}석 "
                 f"({_safe(f'{item.free_seats - old:+d}')}석) / "
                 f"총 {_safe(item.total_seats)}석\n"
-                f"  {_booking_links(item, '해당 회차 예매하기')}"
+                + (f"  빈 좌석 위치: <b>{_safe(opened)}</b>\n" if opened else "")
+                + f"  {_booking_links(item, '해당 회차 예매하기')}"
             )
             for item, old in parsed
         ]

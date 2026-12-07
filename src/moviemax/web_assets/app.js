@@ -28,7 +28,7 @@ const state = {
   catalog: null,
   catalogMovies: [],
   targetChain: "cgv",
-  seatPicker: { screeningId: null, seats: [], selected: new Set(), dragMode: null, dragStart: null, dragBase: null, suppressClick: false },
+  seatPicker: { screeningId: null, seats: [], selected: new Set(), highlighted: new Set(), readOnly: false, dragMode: null, dragStart: null, dragBase: null, suppressClick: false },
   screenFilter: "",
   megabox: { regions: null, movies: [] },
   filter: "all",
@@ -1029,11 +1029,32 @@ function activityOverviewHtml(item) {
       <div><dt>포맷 / 상영관</dt><dd>${escapeHtml(formatName)} · ${escapeHtml(activityHallText(screening))}</dd></div>
       <div><dt>변동</dt><dd>${escapeHtml(changeText)}</dd></div>
       <div><dt>현재 잔여석</dt><dd>${escapeHtml(remaining)}</dd></div>
+      ${openedSeatsFactHtml(item)}
     </dl>
     <div class="activity-actions">
       <span>${escapeHtml(deliveryStatus(item))}</span>
+      ${openedSeatsButtonHtml(item)}
       ${bookingButton(activityBookingUrl(item, screening))}
     </div>`;
+}
+
+function openedSeats(item) {
+  const seats = item?.notification?.opened_seats;
+  return Array.isArray(seats) ? seats.filter((seat) => seat && seat.id) : [];
+}
+
+function openedSeatsFactHtml(item) {
+  const seats = openedSeats(item);
+  if (!seats.length) return "";
+  const labels = seats.map((seat) => seat.label);
+  const shown = labels.slice(0, 12).join(", ") + (labels.length > 12 ? ` 외 ${labels.length - 12}석` : "");
+  return `<div class="activity-seat-positions"><dt>빈 좌석 위치</dt><dd>${escapeHtml(shown)}</dd></div>`;
+}
+
+function openedSeatsButtonHtml(item) {
+  const seats = openedSeats(item);
+  if (!seats.length || !item.screening_id) return "";
+  return `<button class="button button-secondary seat-view-button" type="button" data-seat-view-id="${escapeHtml(item.screening_id)}" data-seat-view-ids="${escapeHtml(seats.map((seat) => seat.id).join(","))}" data-seat-view-labels="${escapeHtml(seats.map((seat) => seat.label).join(", "))}">위치 보기</button>`;
 }
 
 function screeningDetailHtml(screening = {}, previousValue = null, changes = []) {
@@ -1145,6 +1166,7 @@ function renderActivity() {
       item.notification?.status,
       item.notification?.sent_at,
       item.notification?.dead_lettered_at,
+      openedSeats(item).length,
     ]),
   ]);
   if (signature === state.recentAlertsRenderSignature) return;
@@ -2470,8 +2492,42 @@ async function refreshCurrent() {
   }
 }
 
+function setSeatDialogMode(readOnly) {
+  state.seatPicker.readOnly = readOnly;
+  byId("seatDialogTitle").textContent = readOnly ? "빈 좌석 위치" : "좌석 지정";
+  byId("seatDialog").classList.toggle("is-read-only", readOnly);
+  byId("seatOptions").hidden = readOnly;
+  byId("saveSeatPreference").hidden = readOnly;
+}
+
+async function openSeatView(screeningId, seatIds, labels) {
+  const picker = state.seatPicker;
+  setSeatDialogMode(true);
+  picker.screeningId = Number(screeningId);
+  picker.seats = [];
+  picker.selected = new Set();
+  picker.highlighted = new Set(String(seatIds || "").split(",").filter(Boolean));
+  byId("clearSeatPreference").hidden = true;
+  byId("seatDialogDescription").textContent = "알림 당시 새로 빈 좌석을 테두리로 표시합니다. 색은 지금 상태입니다.";
+  byId("seatSelectionSummary").innerHTML = `<p><strong>알림 당시 빈 좌석</strong> · ${escapeHtml(labels || "")}</p>`;
+  byId("seatMap").style.gridTemplateColumns = "";
+  byId("seatMap").innerHTML = '<p class="seat-map-status">좌석 배치를 불러오는 중…</p>';
+  showDialog(byId("seatDialog"), byId("seatDialog").querySelector(".dialog-close"));
+  try {
+    const data = await api(`/api/v1/screenings/${encodeURIComponent(screeningId)}/seat-map`);
+    if (picker.screeningId !== Number(screeningId) || !picker.readOnly) return;
+    picker.seats = Array.isArray(data.seats) ? data.seats : [];
+    renderSeatMap();
+    const first = byId("seatMap").querySelector(".seat.is-highlight");
+    first?.scrollIntoView({ block: "center", inline: "center" });
+  } catch (error) {
+    byId("seatMap").innerHTML = `<p class="seat-map-status">좌석 배치를 불러오지 못했습니다. ${escapeHtml(errorMessage(error))}</p>`;
+  }
+}
+
 function seatPickerSummary() {
   const picker = state.seatPicker;
+  if (picker.readOnly) return;
   const chosen = picker.seats.filter((seat) => picker.selected.has(seat.id));
   byId("saveSeatPreference").disabled = !chosen.length;
   byId("clearSeatPreference").hidden = !byId("clearSeatPreference").dataset.hasPreference;
@@ -2496,7 +2552,8 @@ function renderSeatMap() {
   map.style.gridTemplateColumns = `repeat(${maxX - minX + 1}, 26px)`;
   map.innerHTML = picker.seats.map((seat) => {
     const selected = picker.selected.has(seat.id);
-    const classes = ["seat", seat.free ? "is-free" : "is-sold", seat.special ? "is-special" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ");
+    const highlighted = picker.highlighted.has(seat.id);
+    const classes = ["seat", seat.free ? "is-free" : "is-sold", seat.special ? "is-special" : "", selected ? "is-selected" : "", highlighted ? "is-highlight" : ""].filter(Boolean).join(" ");
     const status = `${seat.free ? "빈 좌석" : "판매됨"}${seat.special ? ", 특수석" : ""}`;
     return `<button class="${classes}" type="button" data-seat-id="${escapeHtml(seat.id)}" aria-pressed="${selected}" aria-label="${escapeHtml(seat.label)} ${status}" title="${escapeHtml(seat.label)}${seat.note ? ` · ${escapeHtml(seat.note)}` : ""}">${escapeHtml(seat.label)}</button>`;
   }).join("");
@@ -2546,6 +2603,8 @@ function paintSeatRectangle(endSeatId) {
 async function openSeatDialog(screeningId) {
   const item = state.screenings.find((screening) => String(screening.id) === String(screeningId));
   const picker = state.seatPicker;
+  setSeatDialogMode(false);
+  picker.highlighted = new Set();
   picker.screeningId = Number(screeningId);
   picker.seats = [];
   picker.selected = new Set((item?.seat_preference?.seats || []).map((seat) => seat.id));
@@ -3135,6 +3194,11 @@ document.addEventListener("click", (event) => {
   const targetButton = event.target.closest("[data-target-id]");
   if (targetButton) selectTarget(Number(targetButton.dataset.targetId)).catch(reportError);
 
+  const seatViewButton = event.target.closest("[data-seat-view-id]");
+  if (seatViewButton) {
+    openSeatView(seatViewButton.dataset.seatViewId, seatViewButton.dataset.seatViewIds, seatViewButton.dataset.seatViewLabels).catch(reportError);
+  }
+
   const seatPickButton = event.target.closest("[data-seat-pick-id]");
   if (seatPickButton) openSeatDialog(seatPickButton.dataset.seatPickId).catch(reportError);
 
@@ -3263,7 +3327,7 @@ for (const button of document.querySelectorAll("[data-chain]")) {
 // Seat picker: press and drag paints seats with the state of the first seat.
 byId("seatMap").addEventListener("pointerdown", (event) => {
   const seat = event.target.closest("[data-seat-id]");
-  if (!seat || event.button !== 0) return;
+  if (!seat || event.button !== 0 || state.seatPicker.readOnly) return;
   event.preventDefault();
   const picker = state.seatPicker;
   picker.dragMode = !picker.selected.has(seat.dataset.seatId);
@@ -3282,7 +3346,7 @@ window.addEventListener("pointerup", () => { state.seatPicker.dragMode = null; }
 window.addEventListener("pointercancel", () => { state.seatPicker.dragMode = null; });
 byId("seatMap").addEventListener("click", (event) => {
   const seat = event.target.closest("[data-seat-id]");
-  if (!seat) return;
+  if (!seat || state.seatPicker.readOnly) return;
   const picker = state.seatPicker;
   if (picker.suppressClick) {
     picker.suppressClick = false;

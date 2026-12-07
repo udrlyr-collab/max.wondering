@@ -151,6 +151,10 @@ def test_chosen_seats_alert_only_when_they_open(
         assert summary is not None
         return summary
 
+    # The first poll reads a baseline map to locate later openings.
+    poll_with_free_seats(3)
+    seat_calls.clear()
+
     # Count unchanged: the seat map is not fetched.
     assert poll_with_free_seats(3)["preferred_seat_alerts"] == 0
     assert seat_calls == []
@@ -452,3 +456,85 @@ def test_booking_redirect_sends_phones_to_the_mobile_seat_page(
         follow_redirects=False,
     )
     assert from_phone.headers["location"] == mobile_booking_url(desktop)
+
+
+def test_seat_increase_alerts_name_the_seats_that_opened(
+    worker_context,  # noqa: F811
+    monkeypatch,
+) -> None:
+    _settings, _base_settings, store, worker = worker_context
+    session = FakeMegaboxSession()
+    open_seats = {"A16"}
+    seat_calls: list[str] = []
+
+    def get_seat_map(_self: MegaboxClient, play_schedule_no: str) -> dict[str, Any]:
+        seat_calls.append(play_schedule_no)
+        return {
+            "seats": [
+                seat(label, x, 1, free=label in open_seats)
+                for x, label in enumerate(["F7", "F8", "A16"])
+            ]
+        }
+
+    monkeypatch.setattr(MegaboxClient, "get_seat_map", get_seat_map)
+    monkeypatch.setattr(
+        "moviemax.console_worker.MegaboxClient",
+        lambda settings: MegaboxClient(settings, session),
+    )
+    target = store.create_target(
+        company_code="MEGABOX",
+        site_no="1581",
+        site_name="목동",
+        movie_no="26078700",
+        movie_name="둠스데이",
+        format_keyword="전체 포맷",
+    )
+    worker.process_target(target)
+    dolby = next(
+        item
+        for item in store.list_screenings(target["id"])
+        if item["start_time"] == "1000"
+    )
+    store.set_watch(dolby["id"], enabled=True)
+
+    def poll(count: int) -> dict[str, Any]:
+        for row in session.payload["scheduleList"]:
+            if row["playSchdlNo"] == "2612161581041":
+                row["restSeatCnt"] = count
+        current = store.get_target(target["id"])
+        assert current is not None
+        summary = worker.process_target(current)
+        assert summary is not None
+        return summary
+
+    poll(1)  # baseline map: only A16 open
+    assert seat_calls == ["2612161581041"]
+    poll(1)  # unchanged count: no extra map read
+    assert seat_calls == ["2612161581041"]
+
+    open_seats.update({"F7", "F8"})
+    assert poll(3)["seat_increase_count"] == 1
+    event = next(
+        item for item in store.pending_events(limit=20) if item.kind == "seat_increases"
+    )
+    assert [seat["label"] for seat in event.payload["opened_seats"]] == ["F7", "F8"]
+    assert "빈 좌석 위치: <b>F7, F8</b>" in render_event_messages(event)[0]
+    push = render_web_push_payload(event, fallback_url="https://max.wondering.kr")
+    assert push["body"].endswith("빈 좌석: F7, F8")
+    activity = store.list_activity_page(
+        target_id=target["id"], kind="seat_increases", notifications_only=True
+    )["items"]
+    assert [seat["label"] for seat in activity[0]["notification"]["opened_seats"]] == [
+        "F7",
+        "F8",
+    ]
+
+    # F8 sells, then is cancelled: it is reported again as newly open.
+    open_seats.discard("F8")
+    poll(2)
+    open_seats.add("F8")
+    poll(3)
+    latest = [
+        item for item in store.pending_events(limit=20) if item.kind == "seat_increases"
+    ][-1]
+    assert [seat["label"] for seat in latest.payload["opened_seats"]] == ["F8"]
